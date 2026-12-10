@@ -521,6 +521,90 @@ app.delete('/api/prayers/:id', authMiddleware, async (req, res) => {
 }); 
 
 
+app.post('/api/black-card/link', authMiddleware, async (req, res) => {
+  try {
+    const holderName = String(req.body?.holderName || req.user.name || '')
+      .trim()
+      .toUpperCase();
+    const rawDigits = String(req.body?.cardNumber ?? '').replace(/\D/g, '');
+    const numericCard = Number(rawDigits);
+    const nfcLimit = Number(req.body?.nfcLimit ?? 500);
+
+    if (!rawDigits || Number.isNaN(numericCard) || numericCard < 1 || numericCard > 100000) {
+      return res.status(400).json({
+        error: 'Numero do cartao invalido. Informe um numero de 000001 ate 100000.'
+      });
+    }
+
+    if (!holderName || holderName.length < 2) {
+      return res.status(400).json({ error: 'Informe o nome do titular do cartao.' });
+    }
+
+    if (Number.isNaN(nfcLimit) || nfcLimit < 10) {
+      return res.status(400).json({ error: 'Limite NFC invalido (minimo R$ 10,00).' });
+    }
+
+    const formattedNumber = String(numericCard).padStart(6, '0');
+    const last4 = formattedNumber.slice(-4);
+
+    let targetUserId = req.user.id;
+    if (req.body?.targetUserId !== undefined && isUserAdmin(req.user)) {
+      const parsedTargetId = Number(req.body.targetUserId);
+      if (!Number.isInteger(parsedTargetId) || parsedTargetId <= 0) {
+        return res.status(400).json({ error: 'targetUserId invalido.' });
+      }
+      const targetUser = await prisma.user.findUnique({ where: { id: parsedTargetId } });
+      if (!targetUser) {
+        return res.status(404).json({ error: 'Cliente/usuario de destino nao encontrado.' });
+      }
+      targetUserId = targetUser.id;
+    }
+
+    const existingCardWithNumber = await prisma.blackCard.findFirst({
+      where: {
+        last4: formattedNumber,
+        NOT: { userId: targetUserId }
+      }
+    });
+
+    if (existingCardWithNumber) {
+      return res.status(409).json({
+        error: `O cartao ${formattedNumber} ja esta vinculado a outro membro.`
+      });
+    }
+
+    await prisma.blackCard.upsert({
+      where: { userId: targetUserId },
+      update: {
+        holderName,
+        last4: formattedNumber,
+        nfcLimit,
+        blocked: false,
+        updatedAt: nowPtBr()
+      },
+      create: {
+        userId: targetUserId,
+        holderName,
+        last4: formattedNumber,
+        nfcLimit,
+        blocked: false,
+        updatedAt: nowPtBr()
+      }
+    });
+
+    return res.json({
+      cardNumber: formattedNumber,
+      last4,
+      holderName,
+      nfcLimit,
+      userId: targetUserId,
+      data: await buildFullSnapshot(req.user.id)
+    });
+  } catch (err) {
+    return res.status(500).json({ error: 'Erro ao vincular Cartao Black.' });
+  }
+});
+
 app.post('/api/prayers/:id/toggle-pray', authMiddleware, async (req, res) => {
   const prayerId = Number(req.params.id);
   const prayer = await prisma.prayer.findUnique({ where: { id: prayerId } });
