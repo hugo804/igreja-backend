@@ -569,6 +569,46 @@ app.post('/api/wallet/contribute', authMiddleware, async (req, res) => {
   }
 });
 
+app.get('/api/services', async (req, res) => {
+  try {
+    const allServices = await prisma.service.findMany();
+    const services = allServices
+      .filter(s => s.id !== '__portal_settings__')
+      .map(s => ({
+        id: s.id,
+        day: s.dayLabel,
+        time: s.timeLabel,
+        title: s.title,
+        theme: s.theme,
+        description: s.description,
+        participants: s.participants
+      }));
+    return res.json({ services });
+  } catch (err) {
+    console.error('Erro em GET /api/services:', err);
+    return res.status(500).json({ error: 'Erro ao consultar dias de culto.' });
+  }
+});
+
+app.get('/api/wallet/services', authMiddleware, async (req, res) => {
+  try {
+    const allServices = await prisma.service.findMany();
+    const services = allServices
+      .filter(s => s.id !== '__portal_settings__')
+      .map(s => ({
+        id: s.id,
+        day: s.dayLabel,
+        time: s.timeLabel,
+        title: s.title,
+        theme: s.theme
+      }));
+    return res.json({ services });
+  } catch (err) {
+    console.error('Erro em GET /api/wallet/services:', err);
+    return res.status(500).json({ error: 'Erro ao consultar cultos da carteira.' });
+  }
+});
+
 app.get('/api/wallet', authMiddleware, async (req, res) => {
   try {
     const freshUser = await prisma.user.findUnique({ where: { id: req.user.id } });
