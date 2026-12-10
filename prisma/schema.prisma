@@ -37,7 +37,8 @@ model Client {
   notes     String?
   createdAt String  @map("created_at")
 
-  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+  user       User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+  blackCards BlackCard[]
 
   @@map("clients")
 }
@@ -45,13 +46,16 @@ model Client {
 model BlackCard {
   id         Int     @id @default(autoincrement())
   userId     Int     @unique @map("user_id")
+  clientId   Int?    @unique @map("client_id")
+  cardNumber String  @unique @map("card_number")
   holderName String  @map("holder_name")
   last4      String
   nfcLimit   Float   @default(500) @map("nfc_limit")
   blocked    Boolean @default(false)
   updatedAt  String  @map("updated_at")
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  client Client? @relation(fields: [clientId], references: [id], onDelete: SetNull)
 
   @@map("black_cards")
 }
