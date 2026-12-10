@@ -424,20 +424,129 @@ app.post('/api/wallet/pix-deposit', authMiddleware, async (req, res) => {
   return res.json(await buildFullSnapshot(req.user.id));
 });
 
-app.post('/api/wallet/contribute', authMiddleware, async (req, res) => {
-  const amount = Number(req.body?.amount);
-  const contribType = String(req.body?.contribType || 'Oferta').trim();
-  const destination = String(req.body?.destination || 'Altar da Igreja').trim();
-  const method = String(req.body?.method || 'wallet_offer').trim();
-  const useWallet = req.body?.useWallet !== false;
-  if (!amount || Number.isNaN(amount) || amount <= 0) return res.status(400).json({ error: 'Informe um valor maior que R$ 0,00.' });
-  if (useWallet && amount > Number(req.user.balance)) return res.status(400).json({ error: 'Saldo insuficiente na carteira.' });
-  const ops = [];
-  if (useWallet) ops.push(prisma.user.update({ where: { id: req.user.id }, data: { balance: { decrement: amount } } }));
-  ops.push(prisma.transaction.create({ data: { userId: req.user.id, txType: 'contribution', method, title: `${contribType} - Igreja Universal`, subtitle: destination, amount, createdAt: nowPtBr() } }));
-  await prisma.$transaction(ops);
-  return res.json(await buildFullSnapshot(req.user.id));
+
+app.get('/api/wallet/balance', authMiddleware, async (req, res) => {
+  try {
+    const freshUser = await prisma.user.findUnique({ where: { id: req.user.id } });
+    if (!freshUser) {
+      return res.status(404).json({ error: 'Usuario nao encontrado.' });
+    }
+    const snapshot = await buildFullSnapshot(req.user.id);
+    return res.json({
+      userId: freshUser.id,
+      name: freshUser.name,
+      balance: Number(freshUser.balance),
+      hideBalance: Boolean(freshUser.hideBalance),
+      updatedAt: nowPtBr(),
+      data: snapshot
+    });
+  } catch (err) {
+    return res.status(500).json({ error: 'Erro ao consultar saldo.' });
+  }
 });
+
+app.get('/api/wallet', authMiddleware, async (req, res) => {
+  try {
+    const freshUser = await prisma.user.findUnique({ where: { id: req.user.id } });
+    if (!freshUser) {
+      return res.status(404).json({ error: 'Usuario nao encontrado.' });
+    }
+    const snapshot = await buildFullSnapshot(req.user.id);
+    return res.json({
+      balance: Number(freshUser.balance),
+      hideBalance: Boolean(freshUser.hideBalance),
+      transactions: snapshot.transactions,
+      data: snapshot
+    });
+  } catch (err) {
+    return res.status(500).json({ error: 'Erro ao consultar carteira.' });
+  }
+});
+
+app.post('/api/wallet/contribute', authMiddleware, async (req, res) => {
+  try {
+    const amount = Number(req.body?.amount);
+    if (!amount || Number.isNaN(amount) || amount <= 0) {
+      return res.status(400).json({ error: 'Informe um valor maior que R$ 0,00.' });
+    }
+
+    const rawKind = String(req.body?.category ?? req.body?.contribType ?? req.body?.type ?? 'Oferta').trim();
+    const isTithe = /dizim/i.test(rawKind);
+    const kindLabel = isTithe ? 'Dízimo' : 'Oferta';
+
+    const serviceDay = String(req.body?.serviceDay ?? req.body?.diaCulto ?? req.body?.service ?? '').trim();
+    const workTarget = String(req.body?.workTarget ?? req.body?.obra ?? req.body?.purpose ?? '').trim();
+    const destination = String(req.body?.destination ?? '').trim();
+    const method = String(req.body?.method || 'wallet_offer').trim();
+    const useWallet = req.body?.useWallet !== false;
+
+    const detailsParts = [];
+    if (serviceDay) detailsParts.push(`Culto: ${serviceDay}`);
+    if (workTarget) detailsParts.push(`Obra: ${workTarget}`);
+    if (destination && !detailsParts.some(p => p.toLowerCase().includes(destination.toLowerCase()))) {
+      detailsParts.push(destination);
+    }
+
+    const summaryDetails = detailsParts.length > 0
+      ? detailsParts.join(' • ')
+      : (isTithe ? 'Fidelidade no Altar' : 'Propósito no Altar');
+
+    const txTitle = `${kindLabel} - Igreja Universal`;
+    const txSubtitle = summaryDetails;
+
+    await prisma.$transaction(async (tx) => {
+      const currentUser = await tx.user.findUnique({ where: { id: req.user.id } });
+      if (!currentUser) {
+        throw new Error('USER_NOT_FOUND');
+      }
+      const currentBalance = Number(currentUser.balance);
+      if (useWallet && amount > currentBalance) {
+        throw new Error('INSUFFICIENT_BALANCE');
+      }
+
+      if (useWallet) {
+        await tx.user.update({
+          where: { id: req.user.id },
+          data: { balance: { decrement: amount } }
+        });
+      }
+
+      await tx.transaction.create({
+        data: {
+          userId: req.user.id,
+          txType: isTithe ? 'tithe' : 'contribution',
+          method,
+          title: txTitle,
+          subtitle: txSubtitle,
+          amount,
+          createdAt: nowPtBr()
+        }
+      });
+    });
+
+    const snapshot = await buildFullSnapshot(req.user.id);
+    return res.json({
+      contribution: {
+        kind: kindLabel,
+        serviceDay: serviceDay || null,
+        workTarget: workTarget || null,
+        amount,
+        balance: snapshot.user.balance
+      },
+      data: snapshot
+    });
+  } catch (err) {
+    if (err?.message === 'USER_NOT_FOUND') {
+      return res.status(404).json({ error: 'Usuario nao encontrado.' });
+    }
+    if (err?.message === 'INSUFFICIENT_BALANCE') {
+      return res.status(400).json({ error: 'Saldo insuficiente na carteira.' });
+    }
+    return res.status(500).json({ error: 'Erro ao registrar dízimo ou oferta.' });
+  }
+});
+
+
 
 app.post('/api/black-card/link', authMiddleware, async (req, res) => {
   const holderName = String(req.body?.holderName || '').trim().toUpperCase();
