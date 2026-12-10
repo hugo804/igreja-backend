@@ -21,8 +21,25 @@ model User {
   prayers           Prayer[]
   prayerLikes       PrayerLike[]
   transactions      Transaction[]
+  clients           Client[]
 
   @@map("users")
+}
+
+model Client {
+  id        Int     @id @default(autoincrement())
+  userId    Int?    @map("user_id")
+  name      String
+  email     String
+  phone     String
+  cpf       String?
+  city      String?
+  notes     String?
+  createdAt String  @map("created_at")
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@map("clients")
 }
 
 model BlackCard {

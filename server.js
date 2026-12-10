@@ -50,7 +50,7 @@ async function seedInitialData() {
     });
   }
 }
-//o
+
 async function authMiddleware(req, res, next) {
   const header = req.headers.authorization || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : null;
@@ -76,16 +76,70 @@ async function buildFullSnapshot(userId) {
   const userLikes = await prisma.prayerLike.findMany({ where: { userId } });
   const likedSet = new Set(userLikes.map(l => l.prayerId));
   const transactionsRows = await prisma.transaction.findMany({ where: { userId }, orderBy: { id: 'desc' } });
+  const clientsRows = await prisma.client.findMany({ orderBy: { id: 'desc' } });
   return {
     user: { id: user.id, name: user.name, email: user.email, balance: Number(user.balance), hideBalance: Boolean(user.hideBalance) },
     blackCard: blackCard ? { holderName: blackCard.holderName, last4: blackCard.last4, nfcLimit: Number(blackCard.nfcLimit), blocked: Boolean(blackCard.blocked) } : null,
     services: servicesRows.map(s => ({ id: s.id, day: s.dayLabel, time: s.timeLabel, title: s.title, theme: s.theme, description: s.description, participants: s.participants, confirmed: attMap.get(s.id) || false })),
     prayers: prayersRows.map(p => ({ id: p.id, author: p.author, category: p.category, message: p.message, prayingCount: p.prayingCount, userPrayed: likedSet.has(p.id), createdAt: p.createdAt })),
-    transactions: transactionsRows.map(t => ({ id: t.id, type: t.txType, method: t.method, title: t.title, subtitle: t.subtitle, amount: Number(t.amount), date: t.createdAt }))
+    transactions: transactionsRows.map(t => ({ id: t.id, type: t.txType, method: t.method, title: t.title, subtitle: t.subtitle, amount: Number(t.amount), date: t.createdAt })),
+    clients: clientsRows.map(c => ({ id: c.id, name: c.name, email: c.email, phone: c.phone, cpf: c.cpf || '', city: c.city || '', notes: c.notes || '', createdAt: c.createdAt }))
   };
 }
 
 app.get('/api/health', (req, res) => res.json({ status: 'ok', orm: 'prisma', timestamp: nowPtBr() }));
+
+// ============================================================================
+// CADASTRO DE CLIENTE NOVO (PRISMA)
+// ============================================================================
+app.get('/api/clients', async (req, res) => {
+  try {
+    const clients = await prisma.client.findMany({ orderBy: { id: 'desc' } });
+    return res.json({ clients });
+  } catch (err) {
+    return res.status(500).json({ error: 'Erro ao buscar clientes.' });
+  }
+});
+
+app.post('/api/clients', async (req, res) => {
+  try {
+    const { name, email, phone, cpf, city, notes } = req.body || {};
+    const cleanName = String(name || '').trim();
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanPhone = String(phone || '').trim();
+
+    if (!cleanName || !cleanEmail || !cleanPhone) {
+      return res.status(400).json({ error: 'Preencha nome, e-mail e telefone do cliente.' });
+    }
+
+    let creatorUserId = null;
+    const header = req.headers.authorization || '';
+    if (header.startsWith('Bearer ')) {
+      try {
+        const payload = jwt.verify(header.slice(7), JWT_SECRET);
+        creatorUserId = Number(payload.userId) || null;
+      } catch (_) {}
+    }
+
+    const created = await prisma.client.create({
+      data: {
+        userId: creatorUserId,
+        name: cleanName,
+        email: cleanEmail,
+        phone: cleanPhone,
+        cpf: String(cpf || '').trim() || null,
+        city: String(city || '').trim() || null,
+        notes: String(notes || '').trim() || null,
+        createdAt: nowPtBr()
+      }
+    });
+
+    const snapshot = creatorUserId ? await buildFullSnapshot(creatorUserId) : null;
+    return res.status(201).json({ client: created, data: snapshot });
+  } catch (err) {
+    return res.status(500).json({ error: 'Erro ao cadastrar cliente no Prisma.' });
+  }
+});
 
 app.post('/api/auth/register', async (req, res) => {
   const { name, email, password } = req.body || {};
