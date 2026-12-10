@@ -255,7 +255,7 @@ app.put('/api/admin/services/:id', authMiddleware, adminMiddleware, async (req, 
   }
 });
 
-app.delete('/api/admin/services/:id',  adminMiddleware, async (req, res) => {
+app.delete('/api/admin/services/:id', async (req, res) => {
   try {
     const serviceId = req.params.id;
     await prisma.serviceAttendance.deleteMany({ where: { serviceId } });
