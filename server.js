@@ -490,6 +490,37 @@ app.post('/api/prayers', authMiddleware, async (req, res) => {
   return res.status(201).json(await buildFullSnapshot(req.user.id));
 });
 
+
+
+app.delete('/api/prayers/:id', authMiddleware, async (req, res) => {
+  try {
+    const prayerId = Number(req.params.id);
+    if (!Number.isInteger(prayerId) || prayerId <= 0) {
+      return res.status(400).json({ error: 'ID de pedido de oracao invalido.' });
+    }
+
+    const prayer = await prisma.prayer.findUnique({ where: { id: prayerId } });
+    if (!prayer) {
+      return res.status(404).json({ error: 'Pedido de oracao nao encontrado.' });
+    }
+
+    const isOwner = prayer.userId !== null && Number(prayer.userId) === Number(req.user.id);
+    if (!isOwner && !isUserAdmin(req.user)) {
+      return res.status(403).json({ error: 'Voce so pode excluir oracoes que voce pediu.' });
+    }
+
+    await prisma.$transaction([
+      prisma.prayerLike.deleteMany({ where: { prayerId } }),
+      prisma.prayer.delete({ where: { id: prayerId } })
+    ]);
+
+    return res.json({ deletedId: prayerId, data: await buildFullSnapshot(req.user.id) });
+  } catch (err) {
+    return res.status(500).json({ error: 'Erro ao excluir pedido de oracao.' });
+  }
+}); 
+
+
 app.post('/api/prayers/:id/toggle-pray', authMiddleware, async (req, res) => {
   const prayerId = Number(req.params.id);
   const prayer = await prisma.prayer.findUnique({ where: { id: prayerId } });
