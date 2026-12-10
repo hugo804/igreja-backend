@@ -379,15 +379,47 @@ app.post('/api/clients', async (req, res) => {
 });
 
 app.post('/api/auth/register', async (req, res) => {
-  const { name, email, password } = req.body || {};
-  if (!name || !email || !password || String(password).length < 4) return res.status(400).json({ error: 'Preencha nome, e-mail e senha (min. 4 caracteres).' });
-  const normalizedEmail = String(email).trim().toLowerCase();
-  if (await prisma.user.findUnique({ where: { email: normalizedEmail } })) return res.status(409).json({ error: 'Este e-mail ja esta cadastrado.' });
-  const created = await prisma.user.create({ data: { name: String(name).trim(), email: normalizedEmail, passwordHash: bcrypt.hashSync(String(password), 10), balance: 0, hideBalance: false, createdAt: nowPtBr() } });
-  await prisma.serviceAttendance.upsert({ where: { userId_serviceId: { userId: created.id, serviceId: 'srv-dom' } }, update: { confirmed: true, updatedAt: nowPtBr() }, create: { userId: created.id, serviceId: 'srv-dom', confirmed: true, updatedAt: nowPtBr() } });
-  return res.status(201).json({ token: jwt.sign({ userId: created.id }, JWT_SECRET, { expiresIn: '30d' }), data: await buildFullSnapshot(created.id) });
-});
+  try {
+    const { name, email, password } = req.body || {};
+    if (!name || !email || !password || String(password).length < 4) {
+      return res.status(400).json({ error: 'Preencha nome, e-mail e senha (min. 4 caracteres).' });
+    }
 
+    const normalizedEmail = String(email).trim().toLowerCase();
+    const existing = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+    if (existing) {
+      return res.status(409).json({ error: 'Este e-mail ja esta cadastrado.' });
+    }
+
+    const created = await prisma.user.create({
+      data: {
+        name: String(name).trim(),
+        email: normalizedEmail,
+        passwordHash: bcrypt.hashSync(String(password), 10),
+        balance: 0,
+        hideBalance: false,
+        createdAt: nowPtBr()
+      }
+    });
+
+    const defaultService = await prisma.service.findFirst({ orderBy: { id: 'asc' } });
+    if (defaultService) {
+      await prisma.serviceAttendance.upsert({
+        where: { userId_serviceId: { userId: created.id, serviceId: defaultService.id } },
+        update: { confirmed: true, updatedAt: nowPtBr() },
+        create: { userId: created.id, serviceId: defaultService.id, confirmed: true, updatedAt: nowPtBr() }
+      });
+    }
+
+    return res.status(201).json({
+      token: jwt.sign({ userId: created.id }, JWT_SECRET, { expiresIn: '30d' }),
+      data: await buildFullSnapshot(created.id)
+    });
+  } catch (err) {
+    console.error('Erro em /api/auth/register:', err);
+    return res.status(500).json({ error: 'Erro interno ao cadastrar usuario.' });
+  }
+});
 app.post('/api/auth/login', async (req, res) => {
   const { email, password } = req.body || {};
   const user = await prisma.user.findUnique({ where: { email: String(email || '').trim().toLowerCase() } });
