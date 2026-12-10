@@ -974,6 +974,15 @@ app.get('/api/black-card/charge/:cardNumber/:amount', async (req, res) => {
       return res.status(400).json({ error: 'Este cartão está bloqueado.' });
     }
 
+    const nfcLimit = Number(card.nfcLimit ?? 500);
+    if (amount > nfcLimit) {
+      return res.status(400).json({
+        error: `O valor excede o limite NFC do cartão (máximo R$ ${nfcLimit.toFixed(2)}).`,
+        nfcLimit,
+        requestedAmount: amount
+      });
+    }
+
     const currentBalance = Number(card.user.balance ?? 0);
     if (currentBalance < amount) {
       return res.status(400).json({
@@ -1017,6 +1026,7 @@ app.get('/api/black-card/charge/:cardNumber/:amount', async (req, res) => {
       ok: true,
       message: `Descontado R$ ${amount.toFixed(2)} do saldo de ${card.user.name}.`,
       cardNumber: card.cardNumber || card.last4,
+      nfcLimit,
       owner: {
         id: card.user.id,
         name: card.user.name,
