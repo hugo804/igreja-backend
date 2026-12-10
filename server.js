@@ -545,7 +545,7 @@ app.post('/api/wallet/contribute', authMiddleware, async (req, res) => {
     return res.status(500).json({ error: 'Erro ao registrar dízimo ou oferta.' });
   }
 });
-
+//
 
 
 app.post('/api/black-card/link', authMiddleware, async (req, res) => {
