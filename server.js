@@ -293,31 +293,74 @@ app.put('/api/admin/prayers/:id', authMiddleware, adminMiddleware, async (req, r
   }
 });
 
-
 async function adminOnlyMiddleware(req, res, next) {
   try {
-    const authHeader = String(req.headers.authorization || '');
-    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const authHeader = String(req.headers.authorization || '').trim();
+    const token = authHeader.toLowerCase().startsWith('bearer ')
+      ? authHeader.slice(7).trim()
+      : authHeader;
+
     if (!token) {
-      return res.status(401).json({ error: 'Token não informado.' });
+      return res.status(401).json({ error: 'Token de autenticacao nao informado.' });
     }
 
-    const decoded = jwt.verify(token, process.env.JWT_SECRET || 'segredo_jwt');
+    const decoded = jwt.verify(token, JWT_SECRET);
+    const rawId = decoded?.userId ?? decoded?.id ?? req.user?.id;
+    const userId = Number(rawId);
+
+    if (!Number.isFinite(userId) || userId <= 0) {
+      return res.status(401).json({ error: 'Usuario invalido no token.' });
+    }
+
     const dbUser = await prisma.user.findUnique({
-      where: { id: Number(decoded.id) },
+      where: { id: userId },
       select: { id: true, name: true, email: true, adm: true }
     });
 
-    if (!dbUser || !dbUser.adm) {
-      return res.status(403).json({ error: 'Acesso permitido apenas para administradores (adm: true).' });
+    const hasAdmin = Boolean(dbUser?.adm) || Boolean(decoded?.adm) || Boolean(req.user?.adm);
+    if (!dbUser || !hasAdmin) {
+      return res.status(403).json({ error: 'Acesso restrito a administrador do sistema.' });
     }
 
-    req.adminUser = dbUser;
-    next();
+    req.user = { ...req.user, ...dbUser, adm: true };
+    return next();
   } catch (err) {
-    return res.status(401).json({ error: 'Sessão inválida ou expirada.' });
+    console.error('Erro em adminOnlyMiddleware:', err);
+    return res.status(401).json({ error: 'Sessao invalida ou expirada.' });
   }
 }
+
+app.delete('/api/admin/services/:id', adminOnlyMiddleware, async (req, res) => {
+  try {
+    const id = String(req.params?.id || '').trim();
+    if (!id) {
+      return res.status(400).json({ error: 'ID do culto é obrigatório.' });
+    }
+
+    const existing = await prisma.service.findUnique({ where: { id } });
+    if (!existing) {
+      return res.status(404).json({ error: 'Culto não encontrado.' });
+    }
+
+    // Remove presenças vinculadas antes de apagar o culto (evita erro de chave estrangeira)
+    if (prisma.serviceAttendance) {
+      await prisma.serviceAttendance.deleteMany({
+        where: { serviceId: id }
+      });
+    }
+
+    await prisma.service.delete({ where: { id } });
+
+    return res.json({
+      ok: true,
+      message: 'Culto excluído com sucesso.'
+    });
+  } catch (err) {
+    console.error('Erro em DELETE /api/admin/services/:id:', err);
+    return res.status(500).json({ error: 'Erro ao excluir culto.' });
+  }
+});
+
 app.delete('/api/admin/prayers/:id', authMiddleware, adminMiddleware, async (req, res) => {
   try {
     const prayerId = Number(req.params.id);
