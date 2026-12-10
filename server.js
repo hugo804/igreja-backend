@@ -691,80 +691,6 @@ app.get('/api/wallet/services', authMiddleware, async (req, res) => {
 // GET geral: lista os cultos e quantas pessoas confirmaram presença em cada um
 // GET /api/services/attendance
 // Retorna contagem, status do usuário logado e lista de nomes confirmados por culto
-app.get('/api/services/attendance', async (req, res) => {
-  try {
-    const currentUserId = req.user?.id || null; // preenchido pelo seu middleware de auth (se logado)
-
-    // 1. Busca todos os cultos cadastrados
-    // Exemplo com SQL / pool:
-    // const services = await db.query('SELECT id, title, day, time, theme FROM services ORDER BY id ASC');
-    const services = await getAllServices();
-
-    // 2. Busca todas as confirmações ativas com os dados do usuário
-    // Exemplo com JOIN em users:
-    // SELECT sa.service_id, sa.user_id, u.name
-    // FROM service_attendances sa
-    // JOIN users u ON u.id = sa.user_id
-    // WHERE sa.confirmed = true
-    const rows = await getConfirmedAttendancesWithUsers();
-
-    // Agrupa por serviceId
-    const byService = new Map();
-
-    for (const row of rows) {
-      const sid = String(row.serviceId ?? row.service_id ?? '');
-      if (!sid) continue;
-
-      if (!byService.has(sid)) {
-        byService.set(sid, {
-          userConfirmed: false,
-          membersMap: new Map()
-        });
-      }
-
-      const bucket = byService.get(sid);
-      const uid = String(row.userId ?? row.user_id ?? '');
-      const name = String(row.name ?? row.userName ?? 'Membro').trim();
-
-      if (currentUserId && uid && uid === String(currentUserId)) {
-        bucket.userConfirmed = true;
-      }
-
-      if (name && !bucket.membersMap.has(uid || name.toLowerCase())) {
-        bucket.membersMap.set(uid || name.toLowerCase(), {
-          id: uid || undefined,
-          name
-        });
-      }
-    }
-
-    // 3. Monta o payload esperado pelo Android (SpecificServicesFragment.kt)
-    const responseServices = services.map((srv) => {
-      const sid = String(srv.id);
-      const bucket = byService.get(sid);
-      const confirmedMembers = bucket ? Array.from(bucket.membersMap.values()) : [];
-
-      return {
-        serviceId: sid,
-        title: srv.title || '',
-        confirmedCount: confirmedMembers.length,
-        userConfirmed: bucket ? bucket.userConfirmed : false,
-        confirmedMembers
-      };
-    });
-
-    return res.status(200).json({
-      ok: true,
-      services: responseServices
-    });
-  } catch (err) {
-    console.error('Erro em GET /api/services/attendance:', err);
-    return res.status(500).json({
-      ok: false,
-      message: 'Erro ao consultar presenças confirmadas.'
-    });
-  }
-});
 
 // GET por culto: retorna quantas pessoas confirmaram presença em um culto específico
 // 1. Rota que o seu app já chama na tela de cultos: GET /api/services/attendance
@@ -863,7 +789,6 @@ app.get('/api/services/attendance', async (req, res) => {
     });
   }
 });
-
 
 
 // POST explícito para salvar se o usuário vai (confirmed: true/false) e devolver contagem + snapshot
