@@ -114,7 +114,16 @@ model PrayerLike {
   @@unique([userId, prayerId])
   @@map("prayer_likes")
 }
-
+model BlackCard {
+  id         String  @id @default(cuid())
+  userId     String  @unique
+  holderName String
+  doc        String
+  last4      String  @unique
+  expiry     String
+  blocked    Boolean @default(false)
+  nfcLimit   Float   @default(500)
+}
 model Transaction {
   id               Int     @id @default(autoincrement())
   userId           Int     @map("user_id")

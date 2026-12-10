@@ -803,13 +803,67 @@ app.get('/api/wallet', authMiddleware, async (req, res) => {
 
 
 app.post('/api/black-card/link', authMiddleware, async (req, res) => {
-  const holderName = String(req.body?.holderName || '').trim().toUpperCase();
-  const rawNumber = String(req.body?.cardNumber || '').replace(/\D/g, '');
-  const nfcLimit = Number(req.body?.nfcLimit ?? 500);
-  if (!holderName || rawNumber.length < 4 || Number.isNaN(nfcLimit) || nfcLimit < 10) return res.status(400).json({ error: 'Dados do Cartao Black invalidos.' });
-  const last4 = rawNumber.slice(-4);
-  await prisma.blackCard.upsert({ where: { userId: req.user.id }, update: { holderName, last4, nfcLimit, blocked: false, updatedAt: nowPtBr() }, create: { userId: req.user.id, holderName, last4, nfcLimit, blocked: false, updatedAt: nowPtBr() } });
-  return res.json(await buildFullSnapshot(req.user.id));
+  try {
+    const holderName = String(req.body?.holderName || '').trim().toUpperCase();
+    const doc = String(req.body?.doc || '').trim();
+    const rawNumber = String(req.body?.cardNumber || req.body?.number || '').replace(/\D/g, '');
+    const last4 = String(
+      req.body?.last4 || (rawNumber.length >= 4 ? rawNumber.slice(-4) : '')
+    ).trim();
+    const expiry = String(req.body?.expiry || '12/30').trim();
+    const nfcLimit = Number(req.body?.nfcLimit ?? 500);
+
+    if (!last4 || last4.length < 4) {
+      return res.status(400).json({ error: 'Informe um número de cartão válido.' });
+    }
+
+    // Verifica se já existe outro usuário vinculado ao mesmo cartão
+    if (prisma.blackCard) {
+      const existingCard = await prisma.blackCard.findFirst({
+        where: { last4 }
+      });
+
+      if (existingCard && String(existingCard.userId) !== String(req.user.id)) {
+        return res.status(409).json({
+          error: 'Este cartão já está vinculado a outro usuário.'
+        });
+      }
+
+      if (existingCard) {
+        await prisma.blackCard.update({
+          where: { id: existingCard.id },
+          data: {
+            holderName: holderName || existingCard.holderName,
+            doc: doc || existingCard.doc,
+            expiry: expiry || existingCard.expiry,
+            nfcLimit: Number.isFinite(nfcLimit) ? nfcLimit : existingCard.nfcLimit
+          }
+        });
+      } else {
+        await prisma.blackCard.create({
+          data: {
+            userId: req.user.id,
+            holderName: holderName || 'MEMBRO DA FÉ',
+            doc: doc || '000.000.000-00',
+            last4,
+            expiry,
+            blocked: false,
+            nfcLimit: Number.isFinite(nfcLimit) ? nfcLimit : 500
+          }
+        });
+      }
+    }
+
+    const snapshot = await buildFullSnapshot(req.user.id);
+    return res.json({
+      ok: true,
+      message: 'Cartão vinculado com sucesso.',
+      data: snapshot
+    });
+  } catch (err) {
+    console.error('Erro em POST /api/black-card/link:', err);
+    return res.status(500).json({ error: 'Erro ao vincular o cartão na API.' });
+  }
 });
 
 app.post('/api/black-card/toggle-block', authMiddleware, async (req, res) => {
