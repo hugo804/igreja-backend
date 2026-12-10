@@ -404,10 +404,22 @@ app.post('/api/wallet/toggle-visibility', authMiddleware, async (req, res) => {
 
 app.post('/api/wallet/pix-deposit', authMiddleware, async (req, res) => {
   const amount = Number(req.body?.amount);
-  if (!amount || Number.isNaN(amount) || amount <= 0) return res.status(400).json({ error: 'Informe um valor maior que R$ 0,00.' });
+  if (!amount || Number.isNaN(amount) || amount <= 0) {
+    return res.status(400).json({ error: 'Informe um valor maior que R$ 0,00.' });
+  }
   await prisma.$transaction([
     prisma.user.update({ where: { id: req.user.id }, data: { balance: { increment: amount } } }),
-    prisma.transaction.create({ data: { userId: req.user.id, txType: 'deposit', method: 'pix', title: 'Deposito via Pix (Prisma)', subtitle: 'Recarga instantanea na carteira digital', amount, createdAt: nowPtBr() } })
+    prisma.transaction.create({
+      data: {
+        userId: req.user.id,
+        txType: 'deposit',
+        method: 'pix',
+        title: 'PIX',
+        subtitle: 'Recarga na carteira digital',
+        amount,
+        createdAt: nowPtBr()
+      }
+    })
   ]);
   return res.json(await buildFullSnapshot(req.user.id));
 });
@@ -602,6 +614,90 @@ app.post('/api/black-card/link', authMiddleware, async (req, res) => {
     });
   } catch (err) {
     return res.status(500).json({ error: 'Erro ao vincular Cartao Black.' });
+  }
+});
+
+
+// ============================================================================
+// ORAÇÕES (CONSULTAR GET, CRIAR POST, ORAR E EXCLUIR DELETE)
+// ============================================================================
+app.get('/api/prayers', async (req, res) => {
+  try {
+    let authUserId = null;
+    const header = req.headers.authorization || '';
+    if (header.startsWith('Bearer ')) {
+      try {
+        const payload = jwt.verify(header.slice(7), JWT_SECRET);
+        authUserId = Number(payload.userId) || null;
+      } catch (_) {}
+    }
+
+    const prayersRows = await prisma.prayer.findMany({ orderBy: { id: 'desc' } });
+    let likedSet = new Set();
+    if (authUserId) {
+      const userLikes = await prisma.prayerLike.findMany({ where: { userId: authUserId } });
+      likedSet = new Set(userLikes.map(l => l.prayerId));
+    }
+
+    const prayers = prayersRows.map(p => ({
+      id: p.id,
+      userId: p.userId,
+      author: p.author,
+      category: p.category,
+      message: p.message,
+      prayingCount: p.prayingCount,
+      userPrayed: likedSet.has(p.id),
+      createdAt: p.createdAt
+    }));
+
+    return res.json({ prayers });
+  } catch (err) {
+    return res.status(500).json({ error: 'Erro ao consultar pedidos de oracao.' });
+  }
+});
+
+app.post('/api/prayers', authMiddleware, async (req, res) => {
+  try {
+    const author = String(req.body?.author || req.user.name || 'Membro da Fe').trim();
+    const category = String(req.body?.category || 'Proposito de Fe').trim();
+    const message = String(req.body?.message || '').trim();
+    if (!message) {
+      return res.status(400).json({ error: 'Escreva seu pedido de oracao.' });
+    }
+
+    const created = await prisma.prayer.create({
+      data: {
+        userId: req.user.id,
+        author,
+        category,
+        message,
+        prayingCount: 1,
+        createdAt: nowPtBr()
+      }
+    });
+
+    await prisma.prayerLike.upsert({
+      where: { userId_prayerId: { userId: req.user.id, prayerId: created.id } },
+      update: {},
+      create: { userId: req.user.id, prayerId: created.id }
+    });
+
+    const snapshot = await buildFullSnapshot(req.user.id);
+    return res.status(201).json({
+      prayer: {
+        id: created.id,
+        userId: created.userId,
+        author: created.author,
+        category: created.category,
+        message: created.message,
+        prayingCount: created.prayingCount,
+        userPrayed: true,
+        createdAt: created.createdAt
+      },
+      data: snapshot
+    });
+  } catch (err) {
+    return res.status(500).json({ error: 'Erro ao salvar pedido de oracao.' });
   }
 });
 
