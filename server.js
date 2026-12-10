@@ -439,11 +439,29 @@ app.post('/api/auth/register', async (req, res) => {
 });
 app.post('/api/auth/login', async (req, res) => {
   const { email, password } = req.body || {};
-  const user = await prisma.user.findUnique({ where: { email: String(email || '').trim().toLowerCase() } });
-  if (!user || !bcrypt.compareSync(String(password || ''), user.passwordHash)) return res.status(401).json({ error: 'E-mail ou senha invalidos.' });
-  return res.json({ token: jwt.sign({ userId: user.id }, JWT_SECRET, { expiresIn: '30d' }), role: isUserAdmin(user) ? 'ADMIN' : 'MEMBER', data: await buildFullSnapshot(user.id) });
-});
+  const user = await prisma.user.findUnique({
+    where: { email: String(email || '').trim().toLowerCase() }
+  });
 
+  if (!user || !bcrypt.compareSync(String(password || ''), user.passwordHash)) {
+    return res.status(401).json({ error: 'E-mail ou senha invalidos.' });
+  }
+
+  const isAdm = Boolean(user.adm) || isUserAdmin(user);
+
+  return res.json({
+    token: jwt.sign({ userId: user.id, adm: isAdm }, JWT_SECRET, { expiresIn: '30d' }),
+    adm: isAdm,
+    role: isAdm ? 'ADMIN' : 'MEMBER',
+    user: {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      adm: isAdm
+    },
+    data: await buildFullSnapshot(user.id)
+  });
+});
 app.get('/api/bootstrap', authMiddleware, async (req, res) => res.json(await buildFullSnapshot(req.user.id)));
 
 app.post('/api/wallet/toggle-visibility', authMiddleware, async (req, res) => {
