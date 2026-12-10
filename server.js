@@ -768,6 +768,8 @@ app.get('/api/services/attendance', async (req, res) => {
 
 // GET por culto: retorna quantas pessoas confirmaram presença em um culto específico
 // 1. Rota que o seu app já chama na tela de cultos: GET /api/services/attendance
+
+
 app.get('/api/services/attendance', async (req, res) => {
   try {
     let currentUid = null;
@@ -784,43 +786,65 @@ app.get('/api/services/attendance', async (req, res) => {
     });
 
     const attendances = await prisma.serviceAttendance.findMany({
-      where: { confirmed: true },
-      include: {
-        user: {
-          select: { id: true, name: true }
-        }
-      }
+      where: { confirmed: true }
     });
+
+    const userIds = Array.from(
+      new Set(attendances.map((a) => Number(a.userId)).filter((id) => Number.isInteger(id) && id > 0))
+    );
+
+    const users = userIds.length
+      ? await prisma.user.findMany({
+          where: { id: { in: userIds } }
+        })
+      : [];
+
+    const userNameById = new Map();
+    for (const u of users) {
+      const displayName = String(u.name ?? u.fullName ?? u.userName ?? u.email ?? '').trim();
+      if (displayName) {
+        userNameById.set(Number(u.id), displayName);
+      }
+    }
 
     const byService = new Map();
     for (const att of attendances) {
-      if (!byService.has(att.serviceId)) {
-        byService.set(att.serviceId, {
+      const sid = String(att.serviceId ?? '');
+      if (!sid) continue;
+
+      if (!byService.has(sid)) {
+        byService.set(sid, {
           userConfirmed: false,
-          members: []
+          membersMap: new Map()
         });
       }
-      const bucket = byService.get(att.serviceId);
-      if (currentUid && att.userId === currentUid) {
+
+      const bucket = byService.get(sid);
+      const uid = Number(att.userId);
+
+      if (currentUid && uid === currentUid) {
         bucket.userConfirmed = true;
       }
-      if (att.user?.name) {
-        bucket.members.push({
-          id: att.user.id,
-          name: att.user.name
+
+      const memberName = userNameById.get(uid);
+      if (memberName && !bucket.membersMap.has(uid)) {
+        bucket.membersMap.set(uid, {
+          id: uid,
+          name: memberName
         });
       }
     }
 
-    return res.json({
+    return res.status(200).json({
+      ok: true,
       services: services.map((srv) => {
         const bucket = byService.get(srv.id);
-        const confirmedMembers = bucket ? bucket.members : [];
+        const confirmedMembers = bucket ? Array.from(bucket.membersMap.values()) : [];
         return {
           serviceId: srv.id,
-          title: srv.title,
-          day: srv.dayLabel,
-          time: srv.timeLabel,
+          title: srv.title || '',
+          day: srv.dayLabel || '',
+          time: srv.timeLabel || '',
           confirmedCount: confirmedMembers.length,
           userConfirmed: bucket ? bucket.userConfirmed : false,
           confirmedMembers
@@ -828,10 +852,17 @@ app.get('/api/services/attendance', async (req, res) => {
       })
     });
   } catch (err) {
-    console.error('Erro em GET /api/services/attendance:', err);
-    return res.status(500).json({ error: 'Erro ao consultar confirmados dos cultos.' });
+    console.error('Erro detalhado em GET /api/services/attendance:', err);
+    return res.status(500).json({
+      ok: false,
+      message: 'Erro ao consultar presenças confirmadas.',
+      detail: err?.message || String(err)
+    });
   }
 });
+
+
+
 // POST explícito para salvar se o usuário vai (confirmed: true/false) e devolver contagem + snapshot
 app.post('/api/services/:id/attendance', authMiddleware, async (req, res) => {
   try {
