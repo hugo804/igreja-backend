@@ -797,12 +797,7 @@ app.get('/api/services/attendance', async (req, res) => {
 app.get('/api/admin/factory-reset',  async (req, res) => {
   try {
     const { confirm } = req.body || {};
-    if (confirm !== true) {
-      return res.status(400).json({
-        ok: false,
-        message: 'Confirmação obrigatória: envie { "confirm": true }.'
-      });
-    }
+   
 
     await prisma.$transaction(async (tx) => {
       // 1. Limpe primeiro os registros dependentes (ajuste os nomes conforme seu schema.prisma)
