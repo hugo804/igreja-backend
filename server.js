@@ -293,6 +293,31 @@ app.put('/api/admin/prayers/:id', authMiddleware, adminMiddleware, async (req, r
   }
 });
 
+
+async function adminOnlyMiddleware(req, res, next) {
+  try {
+    const authHeader = String(req.headers.authorization || '');
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!token) {
+      return res.status(401).json({ error: 'Token não informado.' });
+    }
+
+    const decoded = jwt.verify(token, process.env.JWT_SECRET || 'segredo_jwt');
+    const dbUser = await prisma.user.findUnique({
+      where: { id: Number(decoded.id) },
+      select: { id: true, name: true, email: true, adm: true }
+    });
+
+    if (!dbUser || !dbUser.adm) {
+      return res.status(403).json({ error: 'Acesso permitido apenas para administradores (adm: true).' });
+    }
+
+    req.adminUser = dbUser;
+    next();
+  } catch (err) {
+    return res.status(401).json({ error: 'Sessão inválida ou expirada.' });
+  }
+}
 app.delete('/api/admin/prayers/:id', authMiddleware, adminMiddleware, async (req, res) => {
   try {
     const prayerId = Number(req.params.id);
