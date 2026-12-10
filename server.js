@@ -473,25 +473,8 @@ app.get('/api/wallet/balance', authMiddleware, async (req, res) => {
       data: snapshot
     });
   } catch (err) {
+    console.error('Erro em GET /api/wallet/balance:', err);
     return res.status(500).json({ error: 'Erro ao consultar saldo.' });
-  }
-});
-
-app.get('/api/wallet', authMiddleware, async (req, res) => {
-  try {
-    const freshUser = await prisma.user.findUnique({ where: { id: req.user.id } });
-    if (!freshUser) {
-      return res.status(404).json({ error: 'Usuario nao encontrado.' });
-    }
-    const snapshot = await buildFullSnapshot(req.user.id);
-    return res.json({
-      balance: Number(freshUser.balance),
-      hideBalance: Boolean(freshUser.hideBalance),
-      transactions: snapshot.transactions,
-      data: snapshot
-    });
-  } catch (err) {
-    return res.status(500).json({ error: 'Erro ao consultar carteira.' });
   }
 });
 
@@ -509,7 +492,13 @@ app.post('/api/wallet/contribute', authMiddleware, async (req, res) => {
       req.body?.type ??
       'Oferta'
     ).trim();
-    const isTithe = /dizim/i.test(rawKind);
+
+    const normalizedKind = rawKind
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase();
+
+    const isTithe = normalizedKind.includes('dizim') || normalizedKind.startsWith('dz');
     const kindLabel = isTithe ? 'Dízimo' : 'Oferta';
 
     const purpose = String(
@@ -525,13 +514,14 @@ app.post('/api/wallet/contribute', authMiddleware, async (req, res) => {
     const useWallet = req.body?.useWallet !== false;
 
     const txTitle = `${kindLabel} • ${purpose}`;
-    const txSubtitle = `${kindLabel} - Culto/Propósito: ${purpose}`;
+    const txSubtitle = `${kindLabel} - ${purpose}`;
 
     await prisma.$transaction(async (tx) => {
       const currentUser = await tx.user.findUnique({ where: { id: req.user.id } });
       if (!currentUser) {
         throw new Error('USER_NOT_FOUND');
       }
+
       const currentBalance = Number(currentUser.balance);
       if (useWallet && amount > currentBalance) {
         throw new Error('INSUFFICIENT_BALANCE');
@@ -574,9 +564,30 @@ app.post('/api/wallet/contribute', authMiddleware, async (req, res) => {
     if (err?.message === 'INSUFFICIENT_BALANCE') {
       return res.status(400).json({ error: 'Saldo insuficiente na carteira.' });
     }
+    console.error('Erro em POST /api/wallet/contribute:', err);
     return res.status(500).json({ error: 'Erro ao registrar dizimo ou oferta.' });
   }
 });
+
+app.get('/api/wallet', authMiddleware, async (req, res) => {
+  try {
+    const freshUser = await prisma.user.findUnique({ where: { id: req.user.id } });
+    if (!freshUser) {
+      return res.status(404).json({ error: 'Usuario nao encontrado.' });
+    }
+    const snapshot = await buildFullSnapshot(req.user.id);
+    return res.json({
+      balance: Number(freshUser.balance),
+      hideBalance: Boolean(freshUser.hideBalance),
+      transactions: snapshot.transactions,
+      data: snapshot
+    });
+  } catch (err) {
+    return res.status(500).json({ error: 'Erro ao consultar carteira.' });
+  }
+});
+
+
 
 
 app.post('/api/black-card/link', authMiddleware, async (req, res) => {
