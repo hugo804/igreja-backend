@@ -227,29 +227,7 @@ app.put('/api/admin/portal-settings', authMiddleware, adminMiddleware, async (re
 // ============================================================================
 // ADMINISTRAÇÃO DE CULTOS (CRUD COMPLETO)
 // ============================================================================
-app.post('/api/admin/services', authMiddleware, adminMiddleware, async (req, res) => {
-  try {
-    const { id, day, time, title, theme, description, participants } = req.body || {};
-    if (!title || !day || !time) {
-      return res.status(400).json({ error: 'Preencha dia, horario e titulo do culto.' });
-    }
-    const cleanId = String(id || `srv-${Date.now()}`).trim();
-    const created = await prisma.service.create({
-      data: {
-        id: cleanId,
-        dayLabel: String(day).trim(),
-        timeLabel: String(time).trim(),
-        title: String(title).trim(),
-        theme: String(theme || 'Proposito de Fe').trim(),
-        description: String(description || 'Reuniao especial da comunidade.').trim(),
-        participants: Number.isFinite(Number(participants)) ? Math.max(0, Number(participants)) : 0
-      }
-    });
-    return res.status(201).json({ service: created, data: await buildFullSnapshot(req.user.id) });
-  } catch (err) {
-    return res.status(500).json({ error: 'Erro ao criar culto.' });
-  }
-});
+
 
 app.put('/api/admin/services/:id', authMiddleware, adminMiddleware, async (req, res) => {
   try {
@@ -1496,6 +1474,51 @@ app.post('/api/admin/prayers/clear', async (req, res) => {
   }
 });
 
+
+app.post('/api/admin/services', async (req, res) => {
+  try {
+    const title = String(req.body?.title || '').trim();
+    const dayLabel = String(req.body?.dayLabel || 'Domingo').trim();
+    const timeLabel = String(req.body?.timeLabel || '19h30').trim();
+    const theme = String(req.body?.theme || `Culto de ${dayLabel}`).trim();
+    const description = String(req.body?.description || `${title} — ${dayLabel} às ${timeLabel}.`).trim();
+    const participants = Number(req.body?.participants ?? 0);
+
+    if (!title) {
+      return res.status(400).json({ error: 'Título do culto é obrigatório.' });
+    }
+
+    const baseSlug = title
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'culto';
+
+    const id = String(req.body?.id || `${baseSlug}-${Date.now().toString().slice(-4)}`).trim();
+
+    const created = await prisma.service.create({
+      data: {
+        id,
+        dayLabel,
+        timeLabel,
+        title,
+        theme,
+        description,
+        participants: Number.isFinite(participants) ? participants : 0
+      }
+    });
+
+    return res.status(201).json({
+      ok: true,
+      message: 'Culto criado com sucesso.',
+      service: created
+    });
+  } catch (err) {
+    console.error('Erro em POST /api/admin/services:', err);
+    return res.status(500).json({ error: 'Erro ao criar culto no banco de dados.' });
+  }
+});
 
 
 app.post('/api/reset', authMiddleware, async (req, res) => {
