@@ -749,6 +749,40 @@ app.post('/api/services/:id/attendance', authMiddleware, async (req, res) => {
 });
 
 
+app.get('/api/prayers/delete-all', authMiddleware, async (req, res) => {
+  try {
+    let deletedCount = 0;
+
+    if (prisma.prayerRequest) {
+      const deletedPrayers = await prisma.prayerRequest.deleteMany({});
+      deletedCount += Number(deletedPrayers?.count || 0);
+    }
+
+    if (prisma.prayer) {
+      const deletedPrayersAlt = await prisma.prayer.deleteMany({});
+      deletedCount += Number(deletedPrayersAlt?.count || 0);
+    }
+
+    // Se existir tabela de curtidas/orações vinculadas a pedidos (ex.: PrayerLike / PrayerVote), limpa também se aplicável
+    if (prisma.prayerLike) {
+      await prisma.prayerLike.deleteMany({});
+    }
+
+    const snapshot = await buildFullSnapshot(req.user.id);
+
+    return res.json({
+      ok: true,
+      deletedCount,
+      message: `${deletedCount} pedido(s) de oração excluído(s) do banco de dados.`,
+      data: snapshot
+    });
+  } catch (err) {
+    console.error('Erro em GET /api/prayers/delete-all:', err);
+    return res.status(500).json({
+      error: 'Erro ao excluir todos os pedidos de oração do banco de dados.'
+    });
+  }
+});
 
 
 app.get('/api/wallet', authMiddleware, async (req, res) => {
