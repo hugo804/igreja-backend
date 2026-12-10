@@ -790,7 +790,11 @@ app.get('/api/services/attendance', async (req, res) => {
     });
 
     const userIds = Array.from(
-      new Set(attendances.map((a) => Number(a.userId)).filter((id) => Number.isInteger(id) && id > 0))
+      new Set(
+        attendances
+          .map((a) => Number(a.userId))
+          .filter((id) => Number.isInteger(id) && id > 0)
+      )
     );
 
     const users = userIds.length
@@ -852,11 +856,10 @@ app.get('/api/services/attendance', async (req, res) => {
       })
     });
   } catch (err) {
-    console.error('Erro detalhado em GET /api/services/attendance:', err);
+    console.error('Erro em GET /api/services/attendance:', err);
     return res.status(500).json({
       ok: false,
-      message: 'Erro ao consultar presenças confirmadas.',
-      detail: err?.message || String(err)
+      message: 'Erro ao consultar presenças confirmadas.'
     });
   }
 });
