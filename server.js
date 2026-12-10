@@ -796,14 +796,28 @@ app.get('/api/services/attendance', async (req, res) => {
 app.get('/api/admin/factory-reset', async (req, res) => {
   try {
     await prisma.$transaction(async (tx) => {
-      // Apague primeiro todas as tabelas que referenciam User ou Service
+      // 1. Apaga registros relacionados primeiro para não bater em chave estrangeira
       await tx.serviceAttendance.deleteMany({});
-      // Ex.: await tx.transaction.deleteMany({});
-      // Ex.: await tx.blackCard.deleteMany({});
+      await tx.prayerLike.deleteMany({});
+      await tx.prayer.deleteMany({});
+      await tx.transaction.deleteMany({});
+      await tx.blackCard.deleteMany({});
+      await tx.client.deleteMany({});
 
+      // 2. Exclui todos os usuários que não são ADM (adm === false)
       await tx.user.deleteMany({
         where: {
-          role: { not: 'ADMIN' }
+          adm: false
+        }
+      });
+
+      // 3. Opcional: zera o saldo da conta ADM mantendo a conta intacta
+      await tx.user.updateMany({
+        where: {
+          adm: true
+        },
+        data: {
+          balance: 0
         }
       });
     });
