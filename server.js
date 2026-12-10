@@ -12,8 +12,104 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
+const DEFAULT_PORTAL_SETTINGS = {
+  portalName: 'Comunidade Universal',
+  portalSubtitle: 'Portal da Fé & Carteira Digital',
+  badgeLabel: 'Portal da Fé',
+  heroTitle: 'Sua carteira digital e comunidade em um só lugar.',
+  heroDescription: 'Faça login ou crie sua conta para acessar o saldo Pix, o Cartão Black do Dizimista, a maquininha da igreja, cultos e o mural de oração.',
+  verseText: 'Cada um contribua segundo propôs no seu coração; não com tristeza, ou por necessidade; porque Deus ama ao que dá com alegria.',
+  verseReference: '2 Coríntios 9:7',
+  primaryColor: '#0B1E3B',
+  accentColor: '#C8102E',
+  goldColor: '#D4AF37'
+};
+
 function nowPtBr() {
   return new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+}
+
+function isUserAdmin(user) {
+  if (!user) return false;
+  const email = String(user.email || '').toLowerCase();
+  const adminEmails = String(process.env.ADMIN_EMAILS || 'admin@universal.org')
+    .split(',')
+    .map(s => s.trim().toLowerCase())
+    .filter(Boolean);
+  return user.role === 'ADMIN' || adminEmails.includes(email);
+}
+
+async function getPortalSettings() {
+  try {
+    if (prisma.portalSetting) {
+      const row = await prisma.portalSetting.findUnique({ where: { id: 1 } });
+      if (row) {
+        return { ...DEFAULT_PORTAL_SETTINGS, ...row };
+      }
+    }
+  } catch (_) {}
+  return { ...DEFAULT_PORTAL_SETTINGS };
+}
+
+async function savePortalSettings(nextSettings) {
+  const merged = { ...DEFAULT_PORTAL_SETTINGS, ...(nextSettings || {}) };
+  try {
+    if (prisma.portalSetting) {
+      const saved = await prisma.portalSetting.upsert({
+        where: { id: 1 },
+        update: {
+          portalName: merged.portalName,
+          portalSubtitle: merged.portalSubtitle,
+          badgeLabel: merged.badgeLabel,
+          heroTitle: merged.heroTitle,
+          heroDescription: merged.heroDescription,
+          verseText: merged.verseText,
+          verseReference: merged.verseReference,
+          primaryColor: merged.primaryColor,
+          accentColor: merged.accentColor,
+          goldColor: merged.goldColor,
+          updatedAt: nowPtBr()
+        },
+        create: {
+          id: 1,
+          portalName: merged.portalName,
+          portalSubtitle: merged.portalSubtitle,
+          badgeLabel: merged.badgeLabel,
+          heroTitle: merged.heroTitle,
+          heroDescription: merged.heroDescription,
+          verseText: merged.verseText,
+          verseReference: merged.verseReference,
+          primaryColor: merged.primaryColor,
+          accentColor: merged.accentColor,
+          goldColor: merged.goldColor,
+          updatedAt: nowPtBr()
+        }
+      });
+      return { ...DEFAULT_PORTAL_SETTINGS, ...saved };
+    }
+  } catch (_) {}
+
+  // Fallback caso o modelo portalSetting ainda não tenha sido migrado no schema.prisma
+  await prisma.service.upsert({
+    where: { id: '__portal_settings__' },
+    update: {
+      title: merged.portalName,
+      theme: merged.portalSubtitle,
+      description: JSON.stringify(merged),
+      dayLabel: 'Config',
+      timeLabel: 'Sistema'
+    },
+    create: {
+      id: '__portal_settings__',
+      dayLabel: 'Config',
+      timeLabel: 'Sistema',
+      title: merged.portalName,
+      theme: merged.portalSubtitle,
+      description: JSON.stringify(merged),
+      participants: 0
+    }
+  });
+  return merged;
 }
 
 async function seedInitialData() {
@@ -49,6 +145,12 @@ async function seedInitialData() {
       create: { userId: created.id, serviceId: 'srv-dom', confirmed: true, updatedAt: nowPtBr() }
     });
   }
+  const admin = await prisma.user.findUnique({ where: { email: 'admin@universal.org' } });
+  if (!admin) {
+    await prisma.user.create({
+      data: { name: 'Administrador do Portal', email: 'admin@universal.org', passwordHash: bcrypt.hashSync('admin123', 10), balance: 0, hideBalance: false, createdAt: nowPtBr() }
+    });
+  }
 }
 
 async function authMiddleware(req, res, next) {
@@ -66,10 +168,27 @@ async function authMiddleware(req, res, next) {
   }
 }
 
+async function adminMiddleware(req, res, next) {
+  if (!isUserAdmin(req.user)) {
+    return res.status(403).json({ error: 'Acesso restrito a administradores do sistema.' });
+  }
+  next();
+}
+
 async function buildFullSnapshot(userId) {
   const user = await prisma.user.findUnique({ where: { id: userId } });
   const blackCard = await prisma.blackCard.findUnique({ where: { userId } });
-  const servicesRows = await prisma.service.findMany();
+  const allServices = await prisma.service.findMany();
+
+  let portalSettings = await getPortalSettings();
+  const internalCfg = allServices.find(s => s.id === '__portal_settings__');
+  if (internalCfg && internalCfg.description) {
+    try {
+      portalSettings = { ...portalSettings, ...JSON.parse(internalCfg.description) };
+    } catch (_) {}
+  }
+
+  const servicesRows = allServices.filter(s => s.id !== '__portal_settings__');
   const attendances = await prisma.serviceAttendance.findMany({ where: { userId } });
   const attMap = new Map(attendances.map(a => [a.serviceId, a.confirmed]));
   const prayersRows = await prisma.prayer.findMany({ orderBy: { id: 'desc' } });
@@ -77,8 +196,10 @@ async function buildFullSnapshot(userId) {
   const likedSet = new Set(userLikes.map(l => l.prayerId));
   const transactionsRows = await prisma.transaction.findMany({ where: { userId }, orderBy: { id: 'desc' } });
   const clientsRows = await prisma.client.findMany({ orderBy: { id: 'desc' } });
+
   return {
-    user: { id: user.id, name: user.name, email: user.email, balance: Number(user.balance), hideBalance: Boolean(user.hideBalance) },
+    user: { id: user.id, name: user.name, email: user.email, role: isUserAdmin(user) ? 'ADMIN' : 'MEMBER', balance: Number(user.balance), hideBalance: Boolean(user.hideBalance) },
+    portalSettings,
     blackCard: blackCard ? { holderName: blackCard.holderName, last4: blackCard.last4, nfcLimit: Number(blackCard.nfcLimit), blocked: Boolean(blackCard.blocked) } : null,
     services: servicesRows.map(s => ({ id: s.id, day: s.dayLabel, time: s.timeLabel, title: s.title, theme: s.theme, description: s.description, participants: s.participants, confirmed: attMap.get(s.id) || false })),
     prayers: prayersRows.map(p => ({ id: p.id, author: p.author, category: p.category, message: p.message, prayingCount: p.prayingCount, userPrayed: likedSet.has(p.id), createdAt: p.createdAt })),
@@ -88,6 +209,122 @@ async function buildFullSnapshot(userId) {
 }
 
 app.get('/api/health', (req, res) => res.json({ status: 'ok', orm: 'prisma', timestamp: nowPtBr() }));
+
+app.get('/api/portal-settings', async (req, res) => {
+  const settings = await getPortalSettings();
+  return res.json({ portalSettings: settings });
+});
+
+app.put('/api/admin/portal-settings', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const saved = await savePortalSettings(req.body || {});
+    return res.json({ portalSettings: saved, data: await buildFullSnapshot(req.user.id) });
+  } catch (err) {
+    return res.status(500).json({ error: 'Erro ao salvar personalizacao do portal.' });
+  }
+});
+
+// ============================================================================
+// ADMINISTRAÇÃO DE CULTOS (CRUD COMPLETO)
+// ============================================================================
+app.post('/api/admin/services', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const { id, day, time, title, theme, description, participants } = req.body || {};
+    if (!title || !day || !time) {
+      return res.status(400).json({ error: 'Preencha dia, horario e titulo do culto.' });
+    }
+    const cleanId = String(id || `srv-${Date.now()}`).trim();
+    const created = await prisma.service.create({
+      data: {
+        id: cleanId,
+        dayLabel: String(day).trim(),
+        timeLabel: String(time).trim(),
+        title: String(title).trim(),
+        theme: String(theme || 'Proposito de Fe').trim(),
+        description: String(description || 'Reuniao especial da comunidade.').trim(),
+        participants: Number.isFinite(Number(participants)) ? Math.max(0, Number(participants)) : 0
+      }
+    });
+    return res.status(201).json({ service: created, data: await buildFullSnapshot(req.user.id) });
+  } catch (err) {
+    return res.status(500).json({ error: 'Erro ao criar culto.' });
+  }
+});
+
+app.put('/api/admin/services/:id', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const serviceId = req.params.id;
+    const existing = await prisma.service.findUnique({ where: { id: serviceId } });
+    if (!existing) return res.status(404).json({ error: 'Culto nao encontrado.' });
+
+    const { day, time, title, theme, description, participants } = req.body || {};
+    const updated = await prisma.service.update({
+      where: { id: serviceId },
+      data: {
+        dayLabel: day !== undefined ? String(day).trim() : existing.dayLabel,
+        timeLabel: time !== undefined ? String(time).trim() : existing.timeLabel,
+        title: title !== undefined ? String(title).trim() : existing.title,
+        theme: theme !== undefined ? String(theme).trim() : existing.theme,
+        description: description !== undefined ? String(description).trim() : existing.description,
+        participants: participants !== undefined && Number.isFinite(Number(participants))
+          ? Math.max(0, Number(participants))
+          : existing.participants
+      }
+    });
+    return res.json({ service: updated, data: await buildFullSnapshot(req.user.id) });
+  } catch (err) {
+    return res.status(500).json({ error: 'Erro ao atualizar dados do culto.' });
+  }
+});
+
+app.delete('/api/admin/services/:id', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const serviceId = req.params.id;
+    await prisma.serviceAttendance.deleteMany({ where: { serviceId } });
+    await prisma.service.delete({ where: { id: serviceId } });
+    return res.json({ deletedId: serviceId, data: await buildFullSnapshot(req.user.id) });
+  } catch (err) {
+    return res.status(500).json({ error: 'Erro ao excluir culto.' });
+  }
+});
+
+// ============================================================================
+// ADMINISTRAÇÃO DE ORAÇÕES (EDITAR / MODERAR / EXCLUIR)
+// ============================================================================
+app.put('/api/admin/prayers/:id', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const prayerId = Number(req.params.id);
+    const existing = await prisma.prayer.findUnique({ where: { id: prayerId } });
+    if (!existing) return res.status(404).json({ error: 'Pedido de oracao nao encontrado.' });
+
+    const { author, category, message, prayingCount } = req.body || {};
+    const updated = await prisma.prayer.update({
+      where: { id: prayerId },
+      data: {
+        author: author !== undefined ? String(author).trim() : existing.author,
+        category: category !== undefined ? String(category).trim() : existing.category,
+        message: message !== undefined ? String(message).trim() : existing.message,
+        prayingCount: prayingCount !== undefined && Number.isFinite(Number(prayingCount))
+          ? Math.max(0, Number(prayingCount))
+          : existing.prayingCount
+      }
+    });
+    return res.json({ prayer: updated, data: await buildFullSnapshot(req.user.id) });
+  } catch (err) {
+    return res.status(500).json({ error: 'Erro ao editar pedido de oracao.' });
+  }
+});
+
+app.delete('/api/admin/prayers/:id', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const prayerId = Number(req.params.id);
+    await prisma.prayerLike.deleteMany({ where: { prayerId } });
+    await prisma.prayer.delete({ where: { id: prayerId } });
+    return res.json({ deletedId: prayerId, data: await buildFullSnapshot(req.user.id) });
+  } catch (err) {
+    return res.status(500).json({ error: 'Erro ao excluir pedido de oracao.' });
+  }
+});
 
 // ============================================================================
 // CADASTRO DE CLIENTE NOVO (PRISMA)
@@ -155,7 +392,7 @@ app.post('/api/auth/login', async (req, res) => {
   const { email, password } = req.body || {};
   const user = await prisma.user.findUnique({ where: { email: String(email || '').trim().toLowerCase() } });
   if (!user || !bcrypt.compareSync(String(password || ''), user.passwordHash)) return res.status(401).json({ error: 'E-mail ou senha invalidos.' });
-  return res.json({ token: jwt.sign({ userId: user.id }, JWT_SECRET, { expiresIn: '30d' }), data: await buildFullSnapshot(user.id) });
+  return res.json({ token: jwt.sign({ userId: user.id }, JWT_SECRET, { expiresIn: '30d' }), role: isUserAdmin(user) ? 'ADMIN' : 'MEMBER', data: await buildFullSnapshot(user.id) });
 });
 
 app.get('/api/bootstrap', authMiddleware, async (req, res) => res.json(await buildFullSnapshot(req.user.id)));
