@@ -874,6 +874,164 @@ app.post('/api/black-card/link', authMiddleware, async (req, res) => {
   }
 });
 
+
+
+
+
+// 1. Consultar de quem é o cartão e qual o saldo do usuário pelo número na URL
+// Exemplo: GET /api/black-card/lookup/000001
+app.get('/api/black-card/lookup/:cardNumber', async (req, res) => {
+  try {
+    const rawCard = String(req.params?.cardNumber || '').replace(/\D/g, '').trim();
+    const last4 = rawCard.length >= 4 ? rawCard.slice(-4) : rawCard;
+
+    if (!rawCard) {
+      return res.status(400).json({ error: 'Informe o número do cartão na URL.' });
+    }
+
+    const card = await prisma.blackCard.findFirst({
+      where: {
+        OR: [
+          { cardNumber: rawCard },
+          { last4: rawCard },
+          ...(last4 ? [{ last4 }, { cardNumber: last4 }] : [])
+        ]
+      },
+      include: {
+        user: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            balance: true,
+            hideBalance: true
+          }
+        }
+      }
+    });
+
+    if (!card || !card.user) {
+      return res.status(404).json({ error: 'Cartão não encontrado ou sem usuário vinculado.' });
+    }
+
+    const balance = Number(card.user.balance ?? 0);
+
+    return res.json({
+      ok: true,
+      cardNumber: card.cardNumber || card.last4,
+      last4: card.last4,
+      holderName: card.holderName,
+      blocked: Boolean(card.blocked),
+      nfcLimit: Number(card.nfcLimit ?? 500),
+      owner: {
+        id: card.user.id,
+        name: card.user.name,
+        email: card.user.email
+      },
+      balance
+    });
+  } catch (err) {
+    console.error('Erro em GET /api/black-card/lookup/:cardNumber:', err);
+    return res.status(500).json({ error: 'Erro ao consultar cartão.' });
+  }
+});
+
+// 2. Descontar valor do saldo do usuário dono do cartão via GET /:cardNumber/:amount
+// Exemplo: GET /api/black-card/charge/000001/90
+app.get('/api/black-card/charge/:cardNumber/:amount', async (req, res) => {
+  try {
+    const rawCard = String(req.params?.cardNumber || '').replace(/\D/g, '').trim();
+    const last4 = rawCard.length >= 4 ? rawCard.slice(-4) : rawCard;
+    const rawAmount = String(req.params?.amount || '').replace(',', '.').trim();
+    const amount = Number(rawAmount);
+
+    if (!rawCard) {
+      return res.status(400).json({ error: 'Informe o número do cartão na URL.' });
+    }
+
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return res.status(400).json({ error: 'Informe um valor maior que zero na URL.' });
+    }
+
+    const card = await prisma.blackCard.findFirst({
+      where: {
+        OR: [
+          { cardNumber: rawCard },
+          { last4: rawCard },
+          ...(last4 ? [{ last4 }, { cardNumber: last4 }] : [])
+        ]
+      },
+      include: {
+        user: true
+      }
+    });
+
+    if (!card || !card.user) {
+      return res.status(404).json({ error: 'Cartão não encontrado ou sem usuário vinculado.' });
+    }
+
+    if (card.blocked) {
+      return res.status(400).json({ error: 'Este cartão está bloqueado.' });
+    }
+
+    const currentBalance = Number(card.user.balance ?? 0);
+    if (currentBalance < amount) {
+      return res.status(400).json({
+        error: 'Saldo insuficiente para descontar esse valor.',
+        ownerName: card.user.name,
+        currentBalance,
+        requestedAmount: amount
+      });
+    }
+
+    const nowStr = new Date().toISOString();
+    const updatedUser = await prisma.user.update({
+      where: { id: card.user.id },
+      data: {
+        balance: {
+          decrement: amount
+        }
+      }
+    });
+
+    if (prisma.transaction) {
+      await prisma.transaction.create({
+        data: {
+          userId: card.user.id,
+          txType: 'debit',
+          method: 'black_card',
+          contributionType: null,
+          serviceDay: null,
+          workTarget: null,
+          title: `Débito Cartão ${card.cardNumber || card.last4}`,
+          subtitle: `Desconto de R$ ${amount.toFixed(2)} • Titular: ${card.holderName}`,
+          amount,
+          createdAt: nowStr
+        }
+      });
+    }
+
+    const newBalance = Number(updatedUser.balance ?? 0);
+
+    return res.json({
+      ok: true,
+      message: `Descontado R$ ${amount.toFixed(2)} do saldo de ${card.user.name}.`,
+      cardNumber: card.cardNumber || card.last4,
+      owner: {
+        id: card.user.id,
+        name: card.user.name,
+        email: card.user.email
+      },
+      previousBalance: currentBalance,
+      debitedAmount: amount,
+      balance: newBalance
+    });
+  } catch (err) {
+    console.error('Erro em GET /api/black-card/charge/:cardNumber/:amount:', err);
+    return res.status(500).json({ error: 'Erro ao descontar saldo do cartão.' });
+  }
+});
+
 app.post('/api/black-card/toggle-block', authMiddleware, async (req, res) => {
   const card = await prisma.blackCard.findUnique({ where: { userId: req.user.id } });
   if (!card) return res.status(404).json({ error: 'Nenhum Cartao Black vinculado.' });
