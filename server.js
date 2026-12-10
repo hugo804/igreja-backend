@@ -609,6 +609,145 @@ app.get('/api/wallet/services', authMiddleware, async (req, res) => {
   }
 });
 
+
+// GET geral: lista os cultos e quantas pessoas confirmaram presença em cada um
+app.get('/api/services/attendance', async (req, res) => {
+  try {
+    let authUserId = null;
+    const header = req.headers.authorization || '';
+    if (header.startsWith('Bearer ')) {
+      try {
+        const payload = jwt.verify(header.slice(7), JWT_SECRET);
+        authUserId = Number(payload.userId) || null;
+      } catch (_) {}
+    }
+
+    const allServices = await prisma.service.findMany();
+    const servicesRows = allServices.filter(s => s.id !== '__portal_settings__');
+
+    const grouped = await prisma.serviceAttendance.groupBy({
+      by: ['serviceId'],
+      where: { confirmed: true },
+      _count: { _all: true }
+    });
+    const countMap = new Map(grouped.map(g => [g.serviceId, Number(g._count._all || 0)]));
+
+    let userConfirmedSet = new Set();
+    if (authUserId) {
+      const myRows = await prisma.serviceAttendance.findMany({
+        where: { userId: authUserId, confirmed: true }
+      });
+      userConfirmedSet = new Set(myRows.map(r => r.serviceId));
+    }
+
+    const items = servicesRows.map(s => ({
+      serviceId: s.id,
+      day: s.dayLabel,
+      time: s.timeLabel,
+      title: s.title,
+      confirmedCount: countMap.get(s.id) ?? Number(s.participants || 0),
+      userConfirmed: userConfirmedSet.has(s.id)
+    }));
+
+    return res.json({ services: items });
+  } catch (err) {
+    console.error('Erro em GET /api/services/attendance:', err);
+    return res.status(500).json({ error: 'Erro ao consultar confirmados nos cultos.' });
+  }
+});
+
+// GET por culto: retorna quantas pessoas confirmaram presença em um culto específico
+app.get('/api/services/:id/attendance', async (req, res) => {
+  try {
+    const serviceId = req.params.id;
+    const srv = await prisma.service.findUnique({ where: { id: serviceId } });
+    if (!srv || serviceId === '__portal_settings__') {
+      return res.status(404).json({ error: 'Culto nao encontrado.' });
+    }
+
+    const confirmedCount = await prisma.serviceAttendance.count({
+      where: { serviceId, confirmed: true }
+    });
+
+    let userConfirmed = false;
+    const header = req.headers.authorization || '';
+    if (header.startsWith('Bearer ')) {
+      try {
+        const payload = jwt.verify(header.slice(7), JWT_SECRET);
+        const uid = Number(payload.userId);
+        if (uid) {
+          const att = await prisma.serviceAttendance.findUnique({
+            where: { userId_serviceId: { userId: uid, serviceId } }
+          });
+          userConfirmed = Boolean(att?.confirmed);
+        }
+      } catch (_) {}
+    }
+
+    return res.json({
+      serviceId: srv.id,
+      title: srv.title,
+      day: srv.dayLabel,
+      time: srv.timeLabel,
+      confirmedCount,
+      userConfirmed
+    });
+  } catch (err) {
+    console.error('Erro em GET /api/services/:id/attendance:', err);
+    return res.status(500).json({ error: 'Erro ao consultar confirmados do culto.' });
+  }
+});
+
+// POST explícito para salvar se o usuário vai (confirmed: true/false) e devolver contagem + snapshot
+app.post('/api/services/:id/attendance', authMiddleware, async (req, res) => {
+  try {
+    const serviceId = req.params.id;
+    const srv = await prisma.service.findUnique({ where: { id: serviceId } });
+    if (!srv || serviceId === '__portal_settings__') {
+      return res.status(404).json({ error: 'Culto nao encontrado.' });
+    }
+
+    const existing = await prisma.serviceAttendance.findUnique({
+      where: { userId_serviceId: { userId: req.user.id, serviceId } }
+    });
+
+    const nextConfirmed = typeof req.body?.confirmed === 'boolean'
+      ? req.body.confirmed
+      : !(existing?.confirmed ?? false);
+
+    await prisma.$transaction(async (tx) => {
+      await tx.serviceAttendance.upsert({
+        where: { userId_serviceId: { userId: req.user.id, serviceId } },
+        update: { confirmed: nextConfirmed, updatedAt: nowPtBr() },
+        create: { userId: req.user.id, serviceId, confirmed: nextConfirmed, updatedAt: nowPtBr() }
+      });
+
+      const totalConfirmed = await tx.serviceAttendance.count({
+        where: { serviceId, confirmed: true }
+      });
+
+      await tx.service.update({
+        where: { id: serviceId },
+        data: { participants: totalConfirmed }
+      });
+    });
+
+    const confirmedCount = await prisma.serviceAttendance.count({
+      where: { serviceId, confirmed: true }
+    });
+
+    return res.json({
+      serviceId,
+      confirmed: nextConfirmed,
+      confirmedCount,
+      data: await buildFullSnapshot(req.user.id)
+    });
+  } catch (err) {
+    console.error('Erro em POST /api/services/:id/attendance:', err);
+    return res.status(500).json({ error: 'Erro ao salvar presenca no culto.' });
+  }
+});
+
 app.get('/api/wallet', authMiddleware, async (req, res) => {
   try {
     const freshUser = await prisma.user.findUnique({ where: { id: req.user.id } });
