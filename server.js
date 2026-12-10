@@ -791,6 +791,83 @@ app.get('/api/services/attendance', async (req, res) => {
 });
 
 
+
+app.delete('/api/admin/clients', authenticateToken, requireAdmin, async (req, res) => {
+  try {
+    const { confirm } = req.body || {};
+    if (confirm !== true) {
+      return res.status(400).json({
+        ok: false,
+        message: 'Confirmação explícita obrigatória (envie { "confirm": true }).'
+      });
+    }
+
+    // Exemplo removendo apenas usuários comuns (nunca admins)
+    const result = await prisma.user.deleteMany({
+      where: {
+        role: { not: 'ADMIN' }
+      }
+    });
+
+    return res.status(200).json({
+      ok: true,
+      deletedCount: result.count
+    });
+  } catch (err) {
+    console.error('Erro em DELETE /api/admin/clients:', err);
+    return res.status(500).json({
+      ok: false,
+      message: 'Erro ao excluir registros.'
+    });
+  }
+});
+
+
+app.get('/api/admin/factory-reset',  async (req, res) => {
+  try {
+    const { confirm } = req.body || {};
+    if (confirm !== true) {
+      return res.status(400).json({
+        ok: false,
+        message: 'Confirmação obrigatória: envie { "confirm": true }.'
+      });
+    }
+
+    await prisma.$transaction(async (tx) => {
+      // 1. Limpe primeiro os registros dependentes (ajuste os nomes conforme seu schema.prisma)
+      await tx.serviceAttendance.deleteMany({});
+      // Exemplos de outras tabelas comuns no sistema:
+      // await tx.transaction.deleteMany({});
+      // await tx.blackCard.deleteMany({});
+      // await tx.service.deleteMany({ where: { id: { not: '__portal_settings__' } } });
+
+      // 2. Exclui todos os usuários que não são ADMIN
+      await tx.user.deleteMany({
+        where: {
+          role: { not: 'ADMIN' }
+        }
+      });
+
+      // 3. Opcional: zera saldo/campos operacionais da conta ADMIN, mantendo a conta intacta
+      // await tx.user.updateMany({
+      //   where: { role: 'ADMIN' },
+      //   data: { balance: 0 }
+      // });
+    });
+
+    return res.status(200).json({
+      ok: true,
+      message: 'Sistema zerado mantendo apenas a conta do administrador.'
+    });
+  } catch (err) {
+    console.error('Erro em DELETE /api/admin/factory-reset:', err);
+    return res.status(500).json({
+      ok: false,
+      message: 'Erro ao zerar os dados do sistema.'
+    });
+  }
+});
+
 // POST explícito para salvar se o usuário vai (confirmed: true/false) e devolver contagem + snapshot
 app.post('/api/services/:id/attendance', authMiddleware, async (req, res) => {
   try {
