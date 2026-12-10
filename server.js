@@ -793,32 +793,19 @@ app.get('/api/services/attendance', async (req, res) => {
 
 
 
-
-app.get('/api/admin/factory-reset',  async (req, res) => {
+app.get('/api/admin/factory-reset', async (req, res) => {
   try {
-    const { confirm } = req.body || {};
-   
-
     await prisma.$transaction(async (tx) => {
-      // 1. Limpe primeiro os registros dependentes (ajuste os nomes conforme seu schema.prisma)
+      // Apague primeiro todas as tabelas que referenciam User ou Service
       await tx.serviceAttendance.deleteMany({});
-      // Exemplos de outras tabelas comuns no sistema:
-      // await tx.transaction.deleteMany({});
-      // await tx.blackCard.deleteMany({});
-      // await tx.service.deleteMany({ where: { id: { not: '__portal_settings__' } } });
+      // Ex.: await tx.transaction.deleteMany({});
+      // Ex.: await tx.blackCard.deleteMany({});
 
-      // 2. Exclui todos os usuários que não são ADMIN
       await tx.user.deleteMany({
         where: {
           role: { not: 'ADMIN' }
         }
       });
-
-      // 3. Opcional: zera saldo/campos operacionais da conta ADMIN, mantendo a conta intacta
-      // await tx.user.updateMany({
-      //   where: { role: 'ADMIN' },
-      //   data: { balance: 0 }
-      // });
     });
 
     return res.status(200).json({
@@ -826,10 +813,11 @@ app.get('/api/admin/factory-reset',  async (req, res) => {
       message: 'Sistema zerado mantendo apenas a conta do administrador.'
     });
   } catch (err) {
-    console.error('Erro em DELETE /api/admin/factory-reset:', err);
+    console.error('Erro em GET /api/admin/factory-reset:', err);
     return res.status(500).json({
       ok: false,
-      message: 'Erro ao zerar os dados do sistema.'
+      message: 'Erro ao zerar os dados do sistema.',
+      detail: err?.message || String(err)
     });
   }
 });
