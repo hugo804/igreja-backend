@@ -1265,6 +1265,239 @@ app.post('/api/prayers/:id/toggle-pray', authMiddleware, async (req, res) => {
   return res.json(await buildFullSnapshot(req.user.id));
 });
 
+// Dashboard administrativo completo (dízimos, ofertas, ranking, presenças, cartões e NFC)
+app.get('/api/admin/dashboard', async (req, res) => {
+  try {
+    const [users, services, attendances, prayers, blackCards, transactions] = await Promise.all([
+      prisma.user.findMany({
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          balance: true,
+          createdAt: true
+        }
+      }),
+      prisma.service.findMany({
+        orderBy: { id: 'asc' }
+      }),
+      prisma.serviceAttendance.findMany({
+        where: { confirmed: true }
+      }),
+      prisma.prayer.findMany({
+        orderBy: { id: 'desc' }
+      }),
+      prisma.blackCard.findMany(),
+      prisma.transaction.findMany({
+        orderBy: { id: 'desc' }
+      })
+    ]);
+
+    const cardByUserId = new Map();
+    for (const c of blackCards) {
+      cardByUserId.set(Number(c.userId), c);
+    }
+
+    const confirmedCountByService = new Map();
+    const confirmedServicesByUser = new Map();
+    for (const att of attendances) {
+      const sId = String(att.serviceId);
+      confirmedCountByService.set(sId, (confirmedCountByService.get(sId) || 0) + 1);
+
+      const uId = Number(att.userId);
+      const currentList = confirmedServicesByUser.get(uId) || [];
+      currentList.push(sId);
+      confirmedServicesByUser.set(uId, currentList);
+    }
+
+    let totalTithe = 0;
+    let totalOffering = 0;
+    let totalDeposit = 0;
+    let totalNfcSpent = 0;
+
+    const memberStatsMap = new Map();
+    for (const u of users) {
+      const uid = Number(u.id);
+      memberStatsMap.set(uid, {
+        id: uid,
+        name: u.name,
+        email: u.email,
+        balance: Number(u.balance ?? 0),
+        titheAmount: 0,
+        offeringAmount: 0,
+        totalDonated: 0,
+        depositAmount: 0,
+        nfcSpent: 0,
+        nfcTxCount: 0,
+        confirmedServicesCount: (confirmedServicesByUser.get(uid) || []).length,
+        confirmedServicesIds: confirmedServicesByUser.get(uid) || [],
+        card: cardByUserId.get(uid) || null
+      });
+    }
+
+    const nfcPayments = [];
+
+    for (const tx of transactions) {
+      const uid = Number(tx.userId);
+      const amount = Number(tx.amount ?? 0);
+      const txType = String(tx.txType || '').toLowerCase();
+      const contribType = String(tx.contributionType || '').toLowerCase();
+      const titleLower = String(tx.title || '').toLowerCase();
+      const methodLower = String(tx.method || '').toLowerCase();
+
+      const isDeposit = txType === 'deposit' || methodLower === 'pix';
+      const isTithe =
+        !isDeposit &&
+        (txType === 'tithe' ||
+          contribType.includes('dizimo') ||
+          contribType.includes('dízimo') ||
+          titleLower.includes('dizimo') ||
+          titleLower.includes('dízimo'));
+      const isOffering = !isDeposit && !isTithe;
+      const isNfcOrCard =
+        methodLower.includes('nfc') ||
+        methodLower.includes('card') ||
+        methodLower.includes('black') ||
+        titleLower.includes('nfc') ||
+        titleLower.includes('cartão') ||
+        titleLower.includes('cartao');
+
+      if (isDeposit) totalDeposit += amount;
+      if (isTithe) totalTithe += amount;
+      if (isOffering) totalOffering += amount;
+      if (isNfcOrCard) totalNfcSpent += amount;
+
+      const stat = memberStatsMap.get(uid);
+      if (stat) {
+        if (isDeposit) stat.depositAmount += amount;
+        if (isTithe) {
+          stat.titheAmount += amount;
+          stat.totalDonated += amount;
+        }
+        if (isOffering) {
+          stat.offeringAmount += amount;
+          stat.totalDonated += amount;
+        }
+        if (isNfcOrCard) {
+          stat.nfcSpent += amount;
+          stat.nfcTxCount += 1;
+        }
+      }
+
+      if (isNfcOrCard) {
+        nfcPayments.push({
+          id: tx.id,
+          userId: uid,
+          memberName: stat?.name || `Usuário #${uid}`,
+          cardNumber: stat?.card?.cardNumber || stat?.card?.last4 || '-',
+          title: tx.title,
+          subtitle: tx.subtitle,
+          method: tx.method,
+          amount,
+          createdAt: tx.createdAt
+        });
+      }
+    }
+
+    const members = Array.from(memberStatsMap.values()).sort(
+      (a, b) => b.totalDonated - a.totalDonated
+    );
+
+    const enrichedServices = services.map((srv) => ({
+      ...srv,
+      confirmedCount: confirmedCountByService.get(String(srv.id)) || 0
+    }));
+
+    const activeCardsCount = blackCards.filter((c) => !c.blocked).length;
+    const blockedCardsCount = blackCards.filter((c) => Boolean(c.blocked)).length;
+
+    return res.json({
+      ok: true,
+      summary: {
+        totalMembers: users.length,
+        totalTithe,
+        totalOffering,
+        totalDonated: totalTithe + totalOffering,
+        totalDeposit,
+        activeCardsCount,
+        blockedCardsCount,
+        totalCardsCount: blackCards.length,
+        totalNfcSpent,
+        nfcPaymentsCount: nfcPayments.length,
+        totalPrayers: prayers.length,
+        totalConfirmations: attendances.length
+      },
+      topDonors: members.slice(0, 5),
+      lowestDonors: [...members].sort((a, b) => a.totalDonated - b.totalDonated).slice(0, 5),
+      members,
+      services: enrichedServices,
+      nfcPayments,
+      prayers
+    });
+  } catch (err) {
+    console.error('Erro em GET /api/admin/dashboard:', err);
+    return res.status(500).json({ error: 'Erro ao carregar dashboard administrativo.' });
+  }
+});
+
+// Editar culto existente pelo ID
+app.put('/api/admin/services/:id', async (req, res) => {
+  try {
+    const id = String(req.params?.id || '').trim();
+    if (!id) {
+      return res.status(400).json({ error: 'ID do culto é obrigatório.' });
+    }
+
+    const existing = await prisma.service.findUnique({ where: { id } });
+    if (!existing) {
+      return res.status(404).json({ error: 'Culto não encontrado.' });
+    }
+
+    const updated = await prisma.service.update({
+      where: { id },
+      data: {
+        dayLabel: req.body?.dayLabel !== undefined ? String(req.body.dayLabel).trim() : existing.dayLabel,
+        timeLabel: req.body?.timeLabel !== undefined ? String(req.body.timeLabel).trim() : existing.timeLabel,
+        title: req.body?.title !== undefined ? String(req.body.title).trim() : existing.title,
+        theme: req.body?.theme !== undefined ? String(req.body.theme).trim() : existing.theme,
+        description:
+          req.body?.description !== undefined ? String(req.body.description).trim() : existing.description,
+        participants:
+          req.body?.participants !== undefined
+            ? Number(req.body.participants)
+            : existing.participants
+      }
+    });
+
+    return res.json({
+      ok: true,
+      message: 'Culto atualizado com sucesso.',
+      service: updated
+    });
+  } catch (err) {
+    console.error('Erro em PUT /api/admin/services/:id:', err);
+    return res.status(500).json({ error: 'Erro ao atualizar culto.' });
+  }
+});
+
+// Limpar todos os pedidos de oração via POST
+app.post('/api/admin/prayers/clear', async (req, res) => {
+  try {
+    await prisma.prayerLike.deleteMany({});
+    const deleted = await prisma.prayer.deleteMany({});
+    return res.json({
+      ok: true,
+      deletedCount: Number(deleted?.count || 0),
+      message: `${Number(deleted?.count || 0)} pedido(s) de oração removido(s).`
+    });
+  } catch (err) {
+    console.error('Erro em POST /api/admin/prayers/clear:', err);
+    return res.status(500).json({ error: 'Erro ao limpar pedidos de oração.' });
+  }
+});
+
+
+
 app.post('/api/reset', authMiddleware, async (req, res) => {
   await prisma.$transaction([
     prisma.user.update({ where: { id: req.user.id }, data: { balance: 0, hideBalance: false } }),
