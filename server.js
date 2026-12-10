@@ -948,7 +948,41 @@ app.delete('/api/prayers/:id', authMiddleware, async (req, res) => {
     return res.status(500).json({ error: 'Erro ao excluir pedido de oracao.' });
   }
 }); 
+app.get('/api/black-card', authMiddleware, async (req, res) => {
+  try {
+    const card = await prisma.blackCard.findUnique({
+      where: { userId: req.user.id }
+    });
 
+    const user = await prisma.user.findUnique({
+      where: { id: req.user.id },
+      select: { id: true, name: true, email: true, balance: true, hideBalance: true }
+    });
+
+    const snapshot = await buildFullSnapshot(req.user.id);
+
+    return res.json({
+      ok: true,
+      linked: Boolean(card),
+      blackCard: card
+        ? {
+            id: card.id,
+            userId: card.userId,
+            holderName: card.holderName || user?.name || 'MEMBRO DA FÉ',
+            cardNumber: card.cardNumber || card.last4,
+            last4: card.last4,
+            nfcLimit: Number(card.nfcLimit ?? 500),
+            blocked: Boolean(card.blocked),
+            updatedAt: card.updatedAt
+          }
+        : null,
+      data: snapshot
+    });
+  } catch (err) {
+    console.error('Erro em GET /api/black-card:', err);
+    return res.status(500).json({ error: 'Erro ao consultar cartão vinculado.' });
+  }
+});
 
 app.post('/api/black-card/link', authMiddleware, async (req, res) => {
   try {

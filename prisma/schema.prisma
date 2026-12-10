@@ -49,7 +49,7 @@ model BlackCard {
   clientId   Int?    @unique @map("client_id")
   cardNumber String? @unique @map("card_number")
   holderName String  @map("holder_name")
-  last4      String
+  last4      String  @unique
   nfcLimit   Decimal @default(500) @map("nfc_limit") @db.Decimal(12, 2)
   blocked    Boolean @default(false)
   updatedAt  String  @map("updated_at")
@@ -114,16 +114,7 @@ model PrayerLike {
   @@unique([userId, prayerId])
   @@map("prayer_likes")
 }
-model BlackCard {
-  id         String  @id @default(cuid())
-  userId     String  @unique
-  holderName String
-  doc        String
-  last4      String  @unique
-  expiry     String
-  blocked    Boolean @default(false)
-  nfcLimit   Float   @default(500)
-}
+
 model Transaction {
   id               Int     @id @default(autoincrement())
   userId           Int     @map("user_id")
