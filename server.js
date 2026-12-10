@@ -792,35 +792,6 @@ app.get('/api/services/attendance', async (req, res) => {
 
 
 
-app.delete('/api/admin/clients', authenticateToken, requireAdmin, async (req, res) => {
-  try {
-    const { confirm } = req.body || {};
-    if (confirm !== true) {
-      return res.status(400).json({
-        ok: false,
-        message: 'Confirmação explícita obrigatória (envie { "confirm": true }).'
-      });
-    }
-
-    // Exemplo removendo apenas usuários comuns (nunca admins)
-    const result = await prisma.user.deleteMany({
-      where: {
-        role: { not: 'ADMIN' }
-      }
-    });
-
-    return res.status(200).json({
-      ok: true,
-      deletedCount: result.count
-    });
-  } catch (err) {
-    console.error('Erro em DELETE /api/admin/clients:', err);
-    return res.status(500).json({
-      ok: false,
-      message: 'Erro ao excluir registros.'
-    });
-  }
-});
 
 
 app.get('/api/admin/factory-reset',  async (req, res) => {
