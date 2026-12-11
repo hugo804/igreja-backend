@@ -1543,16 +1543,48 @@ app.get('/api/admin/dashboard', async (req, res) => {
 // Editar culto existente pelo ID
 
 
-app.put('/api/admin/services/:id', authMiddleware, adminMiddleware, async (req, res) => {
+
+
+
+// Limpar todos os pedidos de oração via POST
+app.post('/api/admin/prayers/clear', async (req, res) => {
   try {
-    const serviceId = String(req.params?.id || '').trim();
+    await prisma.prayerLike.deleteMany({});
+    const deleted = await prisma.prayer.deleteMany({});
+    return res.json({
+      ok: true,
+      deletedCount: Number(deleted?.count || 0),
+      message: `${Number(deleted?.count || 0)} pedido(s) de oração removido(s).`
+    });
+  } catch (err) {
+    console.error('Erro em POST /api/admin/prayers/clear:', err);
+    return res.status(500).json({ error: 'Erro ao limpar pedidos de oração.' });
+  }
+});
+
+
+
+
+
+// Certifique-se de que o CORS do Express permite PUT e Authorization:
+// app.use(cors({ origin: '*', methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'], allowedHeaders: ['Content-Type', 'Authorization'] }));
+
+app.put('/api/admin/services/:id', authMiddleware, adminMiddleware, async (req, res) => {
+  const serviceId = decodeURIComponent(String(req.params?.id || '').trim());
+  console.log('[PUT /api/admin/services/:id] INICIO', {
+    serviceId,
+    userId: req.user?.id,
+    body: req.body
+  });
+
+  try {
     if (!serviceId) {
-      return res.status(400).json({ error: 'ID do culto é obrigatório.' });
+      return res.status(400).json({ ok: false, error: 'ID do culto é obrigatório.' });
     }
 
     const existing = await prisma.service.findUnique({ where: { id: serviceId } });
     if (!existing) {
-      return res.status(404).json({ error: 'Culto não encontrado.' });
+      return res.status(404).json({ ok: false, error: `Culto "${serviceId}" não encontrado.` });
     }
 
     const body = req.body || {};
@@ -1560,7 +1592,6 @@ app.put('/api/admin/services/:id', authMiddleware, adminMiddleware, async (req, 
     const rawDay = body.dayLabel !== undefined ? body.dayLabel : body.day;
     const rawTime = body.timeLabel !== undefined ? body.timeLabel : body.time;
     const rawTitle = body.title;
-    const rawCategory = body.category !== undefined ? body.category : body.theme;
     const rawTheme = body.theme !== undefined ? body.theme : body.category;
     const rawDescription = body.description;
     const rawParticipants = body.participants;
@@ -1581,17 +1612,12 @@ app.put('/api/admin/services/:id', authMiddleware, adminMiddleware, async (req, 
         : existing.title;
 
     const nextTheme =
-      rawTheme !== undefined
+      rawTheme !== undefined && String(rawTheme).trim() !== ''
         ? String(rawTheme).trim()
         : existing.theme;
 
-    const nextCategory =
-      rawCategory !== undefined
-        ? String(rawCategory).trim()
-        : (existing.category ?? existing.theme);
-
     const nextDescription =
-      rawDescription !== undefined
+      rawDescription !== undefined && String(rawDescription).trim() !== ''
         ? String(rawDescription).trim()
         : existing.description;
 
@@ -1601,51 +1627,40 @@ app.put('/api/admin/services/:id', authMiddleware, adminMiddleware, async (req, 
         ? Math.max(0, Math.trunc(parsedParticipants))
         : existing.participants;
 
-    const updateData = {
-      dayLabel: nextDayLabel,
-      timeLabel: nextTimeLabel,
-      title: nextTitle,
-      theme: nextTheme,
-      description: nextDescription,
-      participants: nextParticipants
-    };
-
-    // Se você adicionou a coluna `category` no model Service do Prisma, descomente a linha abaixo:
-    // updateData.category = nextCategory;
-
     const updated = await prisma.service.update({
       where: { id: serviceId },
-      data: updateData
+      data: {
+        dayLabel: nextDayLabel,
+        timeLabel: nextTimeLabel,
+        title: nextTitle,
+        theme: nextTheme,
+        description: nextDescription,
+        participants: nextParticipants
+      }
     });
 
-    return res.json({
+    console.log('[PUT /api/admin/services/:id] UPDATED_OK', updated);
+
+    const snapshot = typeof buildFullSnapshot === 'function'
+      ? await buildFullSnapshot(req.user.id)
+      : undefined;
+
+    return res.status(200).json({
       ok: true,
       message: 'Culto atualizado com sucesso.',
       service: updated,
-      data: await buildFullSnapshot(req.user.id)
+      ...(snapshot ? { data: snapshot } : {})
     });
   } catch (err) {
-    console.error('Erro em PUT /api/admin/services/:id:', err);
-    return res.status(500).json({ error: 'Erro ao atualizar dados do culto.' });
+    console.error('[PUT /api/admin/services/:id] ERRO:', err);
+    return res.status(500).json({
+      ok: false,
+      error: 'Erro ao atualizar dados do culto.',
+      detail: err?.message || 'Erro desconhecido'
+    });
   }
 });
 
-
-// Limpar todos os pedidos de oração via POST
-app.post('/api/admin/prayers/clear', async (req, res) => {
-  try {
-    await prisma.prayerLike.deleteMany({});
-    const deleted = await prisma.prayer.deleteMany({});
-    return res.json({
-      ok: true,
-      deletedCount: Number(deleted?.count || 0),
-      message: `${Number(deleted?.count || 0)} pedido(s) de oração removido(s).`
-    });
-  } catch (err) {
-    console.error('Erro em POST /api/admin/prayers/clear:', err);
-    return res.status(500).json({ error: 'Erro ao limpar pedidos de oração.' });
-  }
-});
 
 
 app.post('/api/admin/services', async (req, res) => {
