@@ -229,31 +229,7 @@ app.put('/api/admin/portal-settings', authMiddleware, adminMiddleware, async (re
 // ============================================================================
 
 
-app.put('/api/admin/services/:id', authMiddleware, adminMiddleware, async (req, res) => {
-  try {
-    const serviceId = req.params.id;
-    const existing = await prisma.service.findUnique({ where: { id: serviceId } });
-    if (!existing) return res.status(404).json({ error: 'Culto nao encontrado.' });
 
-    const { day, time, title, theme, description, participants } = req.body || {};
-    const updated = await prisma.service.update({
-      where: { id: serviceId },
-      data: {
-        dayLabel: day !== undefined ? String(day).trim() : existing.dayLabel,
-        timeLabel: time !== undefined ? String(time).trim() : existing.timeLabel,
-        title: title !== undefined ? String(title).trim() : existing.title,
-        theme: theme !== undefined ? String(theme).trim() : existing.theme,
-        description: description !== undefined ? String(description).trim() : existing.description,
-        participants: participants !== undefined && Number.isFinite(Number(participants))
-          ? Math.max(0, Number(participants))
-          : existing.participants
-      }
-    });
-    return res.json({ service: updated, data: await buildFullSnapshot(req.user.id) });
-  } catch (err) {
-    return res.status(500).json({ error: 'Erro ao atualizar dados do culto.' });
-  }
-});
 
 app.delete('/api/admin/services/:id', async (req, res) => {
   try {
@@ -741,11 +717,27 @@ app.get('/api/services/attendance', async (req, res) => {
       services: services.map((srv) => {
         const bucket = byService.get(srv.id);
         const confirmedMembers = bucket ? Array.from(bucket.membersMap.values()) : [];
+        const dayVal = String(srv.dayLabel ?? srv.day ?? '').trim();
+        const timeVal = String(srv.timeLabel ?? srv.time ?? '').trim();
+        const themeVal = String(srv.theme ?? srv.category ?? '').trim();
+        const categoryVal = String(srv.category ?? srv.theme ?? '').trim();
+        const descriptionVal = String(srv.description ?? '').trim();
+        const participantsVal = Number.isFinite(Number(srv.participants))
+          ? Number(srv.participants)
+          : confirmedMembers.length;
+
         return {
           serviceId: srv.id,
-          title: srv.title || '',
-          day: srv.dayLabel || '',
-          time: srv.timeLabel || '',
+          id: srv.id,
+          title: String(srv.title ?? '').trim(),
+          day: dayVal,
+          dayLabel: dayVal,
+          time: timeVal,
+          timeLabel: timeVal,
+          category: categoryVal,
+          theme: themeVal,
+          description: descriptionVal,
+          participants: participantsVal,
           confirmedCount: confirmedMembers.length,
           userConfirmed: bucket ? bucket.userConfirmed : false,
           confirmedMembers
@@ -760,7 +752,6 @@ app.get('/api/services/attendance', async (req, res) => {
     });
   }
 });
-
 
 
 
@@ -1550,71 +1541,96 @@ app.get('/api/admin/dashboard', async (req, res) => {
 });
 
 // Editar culto existente pelo ID
-app.put('/api/admin/services/:id', async (req, res) => {
+
+
+app.put('/api/admin/services/:id', authMiddleware, adminMiddleware, async (req, res) => {
   try {
-    const id = String(req.params?.id || '').trim();
-    if (!id) {
-      return res.status(400).json({ ok: false, error: 'ID do culto é obrigatório.' });
+    const serviceId = String(req.params?.id || '').trim();
+    if (!serviceId) {
+      return res.status(400).json({ error: 'ID do culto é obrigatório.' });
     }
 
-    const existing = await prisma.service.findUnique({ where: { id } });
+    const existing = await prisma.service.findUnique({ where: { id: serviceId } });
     if (!existing) {
-      return res.status(404).json({ ok: false, error: 'Culto não encontrado.' });
+      return res.status(404).json({ error: 'Culto não encontrado.' });
     }
+
+    const body = req.body || {};
+
+    const rawDay = body.dayLabel !== undefined ? body.dayLabel : body.day;
+    const rawTime = body.timeLabel !== undefined ? body.timeLabel : body.time;
+    const rawTitle = body.title;
+    const rawCategory = body.category !== undefined ? body.category : body.theme;
+    const rawTheme = body.theme !== undefined ? body.theme : body.category;
+    const rawDescription = body.description;
+    const rawParticipants = body.participants;
 
     const nextDayLabel =
-      req.body?.dayLabel !== undefined
-        ? String(req.body.dayLabel).trim()
-        : req.body?.day !== undefined
-          ? String(req.body.day).trim()
-          : existing.dayLabel;
+      rawDay !== undefined && String(rawDay).trim() !== ''
+        ? String(rawDay).trim()
+        : existing.dayLabel;
 
     const nextTimeLabel =
-      req.body?.timeLabel !== undefined
-        ? String(req.body.timeLabel).trim()
-        : req.body?.time !== undefined
-          ? String(req.body.time).trim()
-          : existing.timeLabel;
+      rawTime !== undefined && String(rawTime).trim() !== ''
+        ? String(rawTime).trim()
+        : existing.timeLabel;
 
     const nextTitle =
-      req.body?.title !== undefined ? String(req.body.title).trim() : existing.title;
+      rawTitle !== undefined && String(rawTitle).trim() !== ''
+        ? String(rawTitle).trim()
+        : existing.title;
 
     const nextTheme =
-      req.body?.theme !== undefined ? String(req.body.theme).trim() : existing.theme;
+      rawTheme !== undefined
+        ? String(rawTheme).trim()
+        : existing.theme;
+
+    const nextCategory =
+      rawCategory !== undefined
+        ? String(rawCategory).trim()
+        : (existing.category ?? existing.theme);
 
     const nextDescription =
-      req.body?.description !== undefined
-        ? String(req.body.description).trim()
+      rawDescription !== undefined
+        ? String(rawDescription).trim()
         : existing.description;
 
-    const rawParticipants =
-      req.body?.participants !== undefined ? Number(req.body.participants) : existing.participants;
-    const nextParticipants = Number.isFinite(rawParticipants)
-      ? Math.max(0, Math.trunc(rawParticipants))
-      : existing.participants;
+    const parsedParticipants = Number(rawParticipants);
+    const nextParticipants =
+      rawParticipants !== undefined && Number.isFinite(parsedParticipants)
+        ? Math.max(0, Math.trunc(parsedParticipants))
+        : existing.participants;
+
+    const updateData = {
+      dayLabel: nextDayLabel,
+      timeLabel: nextTimeLabel,
+      title: nextTitle,
+      theme: nextTheme,
+      description: nextDescription,
+      participants: nextParticipants
+    };
+
+    // Se você adicionou a coluna `category` no model Service do Prisma, descomente a linha abaixo:
+    // updateData.category = nextCategory;
 
     const updated = await prisma.service.update({
-      where: { id },
-      data: {
-        dayLabel: nextDayLabel || existing.dayLabel,
-        timeLabel: nextTimeLabel || existing.timeLabel,
-        title: nextTitle || existing.title,
-        theme: nextTheme,
-        description: nextDescription,
-        participants: nextParticipants
-      }
+      where: { id: serviceId },
+      data: updateData
     });
 
     return res.json({
       ok: true,
       message: 'Culto atualizado com sucesso.',
-      service: updated
+      service: updated,
+      data: await buildFullSnapshot(req.user.id)
     });
   } catch (err) {
     console.error('Erro em PUT /api/admin/services/:id:', err);
-    return res.status(500).json({ ok: false, error: 'Erro ao atualizar culto.' });
+    return res.status(500).json({ error: 'Erro ao atualizar dados do culto.' });
   }
 });
+
+
 // Limpar todos os pedidos de oração via POST
 app.post('/api/admin/prayers/clear', async (req, res) => {
   try {
@@ -1635,10 +1651,13 @@ app.post('/api/admin/prayers/clear', async (req, res) => {
 app.post('/api/admin/services', async (req, res) => {
   try {
     const title = String(req.body?.title || '').trim();
-    const dayLabel = String(req.body?.dayLabel || 'Domingo').trim();
-    const timeLabel = String(req.body?.timeLabel || '19h30').trim();
-    const theme = String(req.body?.theme || `Culto de ${dayLabel}`).trim();
-    const description = String(req.body?.description || `${title} — ${dayLabel} às ${timeLabel}.`).trim();
+    const dayLabel = String(req.body?.dayLabel || req.body?.day || 'Domingo').trim();
+    const timeLabel = String(req.body?.timeLabel || req.body?.time || '19h30').trim();
+    const category = String(req.body?.category || req.body?.theme || `Culto de ${dayLabel}`).trim();
+    const theme = String(req.body?.theme || req.body?.category || `Culto de ${dayLabel}`).trim();
+    const description = String(
+      req.body?.description || `${title} — ${dayLabel} às ${timeLabel}.`
+    ).trim();
     const participants = Number(req.body?.participants ?? 0);
 
     if (!title) {
@@ -1657,19 +1676,21 @@ app.post('/api/admin/services', async (req, res) => {
     const created = await prisma.service.create({
       data: {
         id,
+        title,
         dayLabel,
         timeLabel,
-        title,
+        category,
         theme,
         description,
-        participants: Number.isFinite(participants) ? participants : 0
+        participants: Number.isFinite(participants) ? Math.max(0, Math.trunc(participants)) : 0
       }
     });
 
     return res.status(201).json({
       ok: true,
       message: 'Culto criado com sucesso.',
-      service: created
+      service: created,
+      data: { service: created }
     });
   } catch (err) {
     console.error('Erro em POST /api/admin/services:', err);
