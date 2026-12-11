@@ -1554,27 +1554,54 @@ app.put('/api/admin/services/:id', async (req, res) => {
   try {
     const id = String(req.params?.id || '').trim();
     if (!id) {
-      return res.status(400).json({ error: 'ID do culto é obrigatório.' });
+      return res.status(400).json({ ok: false, error: 'ID do culto é obrigatório.' });
     }
 
     const existing = await prisma.service.findUnique({ where: { id } });
     if (!existing) {
-      return res.status(404).json({ error: 'Culto não encontrado.' });
+      return res.status(404).json({ ok: false, error: 'Culto não encontrado.' });
     }
+
+    const nextDayLabel =
+      req.body?.dayLabel !== undefined
+        ? String(req.body.dayLabel).trim()
+        : req.body?.day !== undefined
+          ? String(req.body.day).trim()
+          : existing.dayLabel;
+
+    const nextTimeLabel =
+      req.body?.timeLabel !== undefined
+        ? String(req.body.timeLabel).trim()
+        : req.body?.time !== undefined
+          ? String(req.body.time).trim()
+          : existing.timeLabel;
+
+    const nextTitle =
+      req.body?.title !== undefined ? String(req.body.title).trim() : existing.title;
+
+    const nextTheme =
+      req.body?.theme !== undefined ? String(req.body.theme).trim() : existing.theme;
+
+    const nextDescription =
+      req.body?.description !== undefined
+        ? String(req.body.description).trim()
+        : existing.description;
+
+    const rawParticipants =
+      req.body?.participants !== undefined ? Number(req.body.participants) : existing.participants;
+    const nextParticipants = Number.isFinite(rawParticipants)
+      ? Math.max(0, Math.trunc(rawParticipants))
+      : existing.participants;
 
     const updated = await prisma.service.update({
       where: { id },
       data: {
-        dayLabel: req.body?.dayLabel !== undefined ? String(req.body.dayLabel).trim() : existing.dayLabel,
-        timeLabel: req.body?.timeLabel !== undefined ? String(req.body.timeLabel).trim() : existing.timeLabel,
-        title: req.body?.title !== undefined ? String(req.body.title).trim() : existing.title,
-        theme: req.body?.theme !== undefined ? String(req.body.theme).trim() : existing.theme,
-        description:
-          req.body?.description !== undefined ? String(req.body.description).trim() : existing.description,
-        participants:
-          req.body?.participants !== undefined
-            ? Number(req.body.participants)
-            : existing.participants
+        dayLabel: nextDayLabel || existing.dayLabel,
+        timeLabel: nextTimeLabel || existing.timeLabel,
+        title: nextTitle || existing.title,
+        theme: nextTheme,
+        description: nextDescription,
+        participants: nextParticipants
       }
     });
 
@@ -1585,10 +1612,9 @@ app.put('/api/admin/services/:id', async (req, res) => {
     });
   } catch (err) {
     console.error('Erro em PUT /api/admin/services/:id:', err);
-    return res.status(500).json({ error: 'Erro ao atualizar culto.' });
+    return res.status(500).json({ ok: false, error: 'Erro ao atualizar culto.' });
   }
 });
-
 // Limpar todos os pedidos de oração via POST
 app.post('/api/admin/prayers/clear', async (req, res) => {
   try {
