@@ -642,10 +642,9 @@ app.get('/api/wallet/services', authMiddleware, async (req, res) => {
 // GET por culto: retorna quantas pessoas confirmaram presença em um culto específico
 // 1. Rota que o seu app já chama na tela de cultos: GET /api/services/attendance
 
-
-app.put('/api/admin/services/:id', authMiddleware, adminMiddleware, async (req, res) => {
-  const serviceId = String(req.params?.id || '').trim();
-  console.log('[PUT /api/admin/services/:id] INICIO', {
+app.post('/api/admin/services/:id', authMiddleware, adminMiddleware, async (req, res) => {
+  const serviceId = String(req.params?.id || req.body?.id || '').trim();
+  console.log('[POST /api/admin/services/:id] INICIO', {
     serviceId,
     userId: req.user?.id,
     body: req.body
@@ -653,23 +652,15 @@ app.put('/api/admin/services/:id', authMiddleware, adminMiddleware, async (req, 
 
   try {
     if (!serviceId) {
-      console.warn('[PUT /api/admin/services/:id] 400 - ID vazio');
       return res.status(400).json({ ok: false, error: 'ID do culto é obrigatório.' });
     }
 
-    const existing = await prisma.service.findUnique({ where: { id: serviceId } });
-    console.log('[PUT /api/admin/services/:id] EXISTING', existing);
-
-    if (!existing) {
-      console.warn('[PUT /api/admin/services/:id] 404 - Culto nao encontrado', { serviceId });
-      return res.status(404).json({ ok: false, error: 'Culto não encontrado.' });
-    }
-
     const body = req.body || {};
+    const existing = await prisma.service.findUnique({ where: { id: serviceId } });
+
     const rawDay = body.dayLabel !== undefined ? body.dayLabel : body.day;
     const rawTime = body.timeLabel !== undefined ? body.timeLabel : body.time;
     const rawTitle = body.title;
-    const rawCategory = body.category !== undefined ? body.category : body.theme;
     const rawTheme = body.theme !== undefined ? body.theme : body.category;
     const rawDescription = body.description;
     const rawParticipants = body.participants;
@@ -677,73 +668,69 @@ app.put('/api/admin/services/:id', authMiddleware, adminMiddleware, async (req, 
     const nextDayLabel =
       rawDay !== undefined && String(rawDay).trim() !== ''
         ? String(rawDay).trim()
-        : existing.dayLabel;
+        : (existing?.dayLabel || 'Domingo');
 
     const nextTimeLabel =
       rawTime !== undefined && String(rawTime).trim() !== ''
         ? String(rawTime).trim()
-        : existing.timeLabel;
+        : (existing?.timeLabel || '19h30');
 
     const nextTitle =
       rawTitle !== undefined && String(rawTitle).trim() !== ''
         ? String(rawTitle).trim()
-        : existing.title;
+        : (existing?.title || `Culto de ${nextDayLabel}`);
 
     const nextTheme =
-      rawTheme !== undefined
+      rawTheme !== undefined && String(rawTheme).trim() !== ''
         ? String(rawTheme).trim()
-        : existing.theme;
-
-    const nextCategory =
-      rawCategory !== undefined
-        ? String(rawCategory).trim()
-        : (existing.category ?? existing.theme);
+        : (existing?.theme || `Culto de ${nextDayLabel}`);
 
     const nextDescription =
-      rawDescription !== undefined
+      rawDescription !== undefined && String(rawDescription).trim() !== ''
         ? String(rawDescription).trim()
-        : existing.description;
+        : (existing?.description || `${nextTitle} — ${nextDayLabel} às ${nextTimeLabel}.`);
 
     const parsedParticipants = Number(rawParticipants);
     const nextParticipants =
       rawParticipants !== undefined && Number.isFinite(parsedParticipants)
         ? Math.max(0, Math.trunc(parsedParticipants))
-        : existing.participants;
+        : (existing?.participants ?? 0);
 
-    const updateData = {
-      dayLabel: nextDayLabel,
-      timeLabel: nextTimeLabel,
-      title: nextTitle,
-      theme: nextTheme,
-      description: nextDescription,
-      participants: nextParticipants
-    };
+    const record = existing
+      ? await prisma.service.update({
+          where: { id: serviceId },
+          data: {
+            dayLabel: nextDayLabel,
+            timeLabel: nextTimeLabel,
+            title: nextTitle,
+            theme: nextTheme,
+            description: nextDescription,
+            participants: nextParticipants
+          }
+        })
+      : await prisma.service.create({
+          data: {
+            id: serviceId,
+            dayLabel: nextDayLabel,
+            timeLabel: nextTimeLabel,
+            title: nextTitle,
+            theme: nextTheme,
+            description: nextDescription,
+            participants: nextParticipants
+          }
+        });
 
-    // Se a coluna `category` existir no model Service do Prisma, descomente a linha abaixo:
-    // updateData.category = nextCategory;
-
-    console.log('[PUT /api/admin/services/:id] UPDATE_DATA', updateData);
-
-    const updated = await prisma.service.update({
-      where: { id: serviceId },
-      data: updateData
-    });
-
-    console.log('[PUT /api/admin/services/:id] UPDATED_OK', updated);
+    console.log('[POST /api/admin/services/:id] SAVED_OK', record);
 
     const snapshot = await buildFullSnapshot(req.user.id);
-    console.log('[PUT /api/admin/services/:id] SNAPSHOT_SERVICES_COUNT', {
-      count: Array.isArray(snapshot?.services) ? snapshot.services.length : null
-    });
-
-    return res.json({
+    return res.status(existing ? 200 : 201).json({
       ok: true,
-      message: 'Culto atualizado com sucesso.',
-      service: updated,
+      message: existing ? 'Culto atualizado com sucesso.' : 'Culto criado com sucesso.',
+      service: record,
       data: snapshot
     });
   } catch (err) {
-    console.error('[PUT /api/admin/services/:id] ERRO DETALHADO:', {
+    console.error('[POST /api/admin/services/:id] ERRO DETALHADO:', {
       message: err?.message,
       code: err?.code,
       meta: err?.meta,
@@ -751,13 +738,11 @@ app.put('/api/admin/services/:id', authMiddleware, adminMiddleware, async (req, 
     });
     return res.status(500).json({
       ok: false,
-      error: 'Erro ao atualizar dados do culto.',
+      error: 'Erro ao salvar dados do culto.',
       detail: err?.message || 'Erro desconhecido'
     });
   }
 });
-
-
 
 app.get('/api/admin/factory-reset', async (req, res) => {
   try {
