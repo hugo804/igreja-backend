@@ -1185,7 +1185,6 @@ app.post('/api/services/:id/toggle-attendance', authMiddleware, async (req, res)
   return res.json(await buildFullSnapshot(req.user.id));
 });
 
-
 app.delete('/api/prayers/:id', async (req, res) => {
   try {
     const rawId = decodeURIComponent(String(req.params?.id || '').trim());
@@ -1200,15 +1199,8 @@ app.delete('/api/prayers/:id', async (req, res) => {
       return res.status(404).json({ error: 'Pedido de oração não encontrado.' });
     }
 
-    const currentUserId = Number(req.user?.id);
-    const isOwner = prayer.userId !== null && Number(prayer.userId) === currentUserId;
-    const isAdmin = typeof isUserAdmin === 'function'
-      ? isUserAdmin(req.user)
-      : String(req.user?.role || '').toLowerCase() === 'admin';
-
-
-
     const numericPrayerId = Number(prayer.id);
+    const currentUserId = Number(req.user?.id);
 
     await prisma.$transaction([
       prisma.prayerLike.deleteMany({ where: { prayerId: numericPrayerId } }),
