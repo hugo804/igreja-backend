@@ -1225,7 +1225,188 @@ app.delete('/api/prayers/:id', async (req, res) => {
   }
 });
 
+function normalizePurposeName(raw) {
+  const txt = String(raw || '').trim();
+  if (!txt) return 'Propósito Geral';
+  const lower = txt.toLowerCase();
+  if (lower.includes('reforma') || lower.includes('templo')) return 'Reforma do Templo';
+  if (lower.includes('culto') || lower.includes('semana')) return 'Culto desta Semana';
+  if (lower.includes('dízimo') || lower.includes('dizimo')) return 'Dízimos do Altar';
+  if (lower.includes('missão') || lower.includes('missoes') || lower.includes('missões')) return 'Missões e Evangelismo';
+  if (lower.includes('família') || lower.includes('familia')) return 'Família e Casamento';
+  if (lower.includes('saúde') || lower.includes('saude') || lower.includes('cura')) return 'Saúde e Cura';
+  return txt;
+}
 
+function parsePtBrDate(rawDate) {
+  if (!rawDate) return null;
+  const direct = new Date(rawDate);
+  if (!Number.isNaN(direct.getTime())) return direct;
+
+  // Suporta formatos como "11/12/2026, 10:59:30" ou "11/12/2026"
+  const match = String(rawDate).match(/^(\d{2})\/(\d{2})\/(\d{4})(?:,\s*(\d{2}):(\d{2})(?::(\d{2}))?)?/);
+  if (!match) return null;
+  const day = Number(match[1]);
+  const month = Number(match[2]) - 1;
+  const year = Number(match[3]);
+  const hour = Number(match[4] || 0);
+  const minute = Number(match[5] || 0);
+  const second = Number(match[6] || 0);
+  return new Date(year, month, day, hour, minute, second);
+}
+
+function isWithinPeriod(dateObj, period) {
+  if (!period || period === 'all') return true;
+  if (!dateObj) return true;
+
+  const now = new Date();
+  const diffMs = now.getTime() - dateObj.getTime();
+  const diffDays = diffMs / (1000 * 60 * 60 * 24);
+
+  if (period === 'week') return diffDays <= 7;
+  if (period === 'month') return diffDays <= 30;
+  return true;
+}
+
+app.get('/api/admin/purpose-report', authMiddleware, async (req, res) => {
+  try {
+    const isAdmin = typeof isUserAdmin === 'function'
+      ? isUserAdmin(req.user)
+      : String(req.user?.role || '').toLowerCase() === 'admin';
+
+    if (!isAdmin) {
+      return res.status(403).json({
+        ok: false,
+        error: 'Acesso restrito a administradores.'
+      });
+    }
+
+    const filterPurpose = String(req.query?.purpose || '').trim();
+    const filterPeriod = String(req.query?.period || 'all').trim().toLowerCase(); // all | week | month
+
+    // Ajuste o nome do model caso suas contribuições fiquem em `transaction`, `contribution` ou `walletTransaction`
+    const delegate = prisma.transaction || prisma.contribution || prisma.walletTransaction;
+    const rows = delegate
+      ? await delegate.findMany({ orderBy: { id: 'desc' } })
+      : [];
+
+    const filteredRows = rows.filter((row) => {
+      const txType = String(row.type || '').toLowerCase();
+      // Considera contribuições/saídas/ofertas/dízimos (exclui depósitos PIX puros se quiser focar em propósitos,
+      // ou mantém tudo que tiver propósito/oferta/dízimo)
+      const isContribution = txType !== 'deposit';
+      if (!isContribution) return false;
+
+      const parsedDate = parsePtBrDate(row.createdAt || row.date || row.timestamp);
+      if (!isWithinPeriod(parsedDate, filterPeriod)) return false;
+
+      const rawPurpose =
+        row.purpose ||
+        row.proposito ||
+        row.motivo ||
+        row.subtitle ||
+        row.category ||
+        row.title ||
+        'Propósito Geral';
+
+      const normPurpose = normalizePurposeName(rawPurpose);
+      if (
+        filterPurpose &&
+        filterPurpose.toLowerCase() !== 'todos' &&
+        filterPurpose.toLowerCase() !== 'all'
+      ) {
+        return normPurpose.toLowerCase() === filterPurpose.toLowerCase() ||
+          String(rawPurpose).toLowerCase().includes(filterPurpose.toLowerCase());
+      }
+      return true;
+    });
+
+    const groupedMap = new Map();
+
+    // Garante que os propósitos principais apareçam no relatório mesmo zerados quando não há filtro específico
+    if (!filterPurpose || filterPurpose.toLowerCase() === 'todos' || filterPurpose.toLowerCase() === 'all') {
+      for (const defaultName of ['Culto desta Semana', 'Reforma do Templo']) {
+        groupedMap.set(defaultName, {
+          purpose: defaultName,
+          totalAmount: 0,
+          count: 0,
+          averageAmount: 0,
+          items: []
+        });
+      }
+    }
+
+    for (const row of filteredRows) {
+      const rawPurpose =
+        row.purpose ||
+        row.proposito ||
+        row.motivo ||
+        row.subtitle ||
+        row.category ||
+        row.title ||
+        'Propósito Geral';
+      const purposeName = normalizePurposeName(rawPurpose);
+      const amount = Number(row.amount || 0);
+
+      if (!groupedMap.has(purposeName)) {
+        groupedMap.set(purposeName, {
+          purpose: purposeName,
+          totalAmount: 0,
+          count: 0,
+          averageAmount: 0,
+          items: []
+        });
+      }
+
+      const bucket = groupedMap.get(purposeName);
+      bucket.totalAmount = Number((bucket.totalAmount + amount).toFixed(2));
+      bucket.count += 1;
+      bucket.items.push({
+        id: row.id,
+        title: row.title || 'Oferta / Contribuição',
+        subtitle: row.subtitle || purposeName,
+        amount,
+        createdAt: row.createdAt || row.date || ''
+      });
+    }
+
+    const purposes = Array.from(groupedMap.values())
+      .map((p) => ({
+        ...p,
+        averageAmount: p.count > 0 ? Number((p.totalAmount / p.count).toFixed(2)) : 0
+      }))
+      .sort((a, b) => b.totalAmount - a.totalAmount);
+
+    const totalAmount = Number(
+      purposes.reduce((acc, p) => acc + p.totalAmount, 0).toFixed(2)
+    );
+    const totalCount = purposes.reduce((acc, p) => acc + p.count, 0);
+
+    const purposesWithShare = purposes.map((p) => ({
+      ...p,
+      percentage: totalAmount > 0 ? Number(((p.totalAmount / totalAmount) * 100).toFixed(1)) : 0
+    }));
+
+    return res.status(200).json({
+      ok: true,
+      filters: {
+        purpose: filterPurpose || 'ALL',
+        period: filterPeriod
+      },
+      summary: {
+        totalAmount,
+        totalCount,
+        purposesCount: purposesWithShare.length
+      },
+      purposes: purposesWithShare
+    });
+  } catch (err) {
+    console.error('Erro em GET /api/admin/purpose-report:', err);
+    return res.status(500).json({
+      ok: false,
+      error: 'Erro ao gerar relatório de propósitos.'
+    });
+  }});
 
 app.get('/api/black-card', authMiddleware, async (req, res) => {
   try {
@@ -1544,7 +1725,6 @@ app.get('/api/admin/dashboard', async (req, res) => {
 });
 
 // Editar culto existente pelo ID
-
 
 
 
