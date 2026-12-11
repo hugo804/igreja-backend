@@ -1206,11 +1206,7 @@ app.delete('/api/prayers/:id', async (req, res) => {
       ? isUserAdmin(req.user)
       : String(req.user?.role || '').toLowerCase() === 'admin';
 
-    if (!isOwner && !isAdmin) {
-      return res.status(403).json({
-        error: 'Você só pode excluir orações que você pediu.'
-      });
-    }
+
 
     const numericPrayerId = Number(prayer.id);
 
