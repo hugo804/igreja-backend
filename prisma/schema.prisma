@@ -94,16 +94,16 @@ model ServiceAttendance {
 }
 
 model Prayer {
-  id           Int     @id @default(autoincrement())
-  userId       Int?    @map("user_id")
+  id           String       @id @default(cuid())
+  userId       Int          @map("user_id")
   author       String
-  category     String
+  category     String       @default("Propósito de Fé")
+  purpose      String       @default("Propósito de Fé")
   message      String
-  prayingCount Int     @default(1) @map("praying_count")
-  createdAt    String  @map("created_at")
+  prayingCount Int          @default(1) @map("praying_count")
+  createdAt    String       @map("created_at")
 
-  user  User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
-  likes PrayerLike[]
+  likes        PrayerLike[]
 
   @@map("prayers")
 }

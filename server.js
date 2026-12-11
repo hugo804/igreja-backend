@@ -1208,9 +1208,11 @@ app.post('/api/prayers', authMiddleware, async (req, res) => {
       return res.status(400).json({ error: 'Escreva seu pedido de oração.' });
     }
 
+    const userId = Number(req.user.id);
+
     const created = await prisma.prayer.create({
       data: {
-        userId: req.user.id,
+        user: { connect: { id: userId } },
         author,
         category,
         purpose,
@@ -1223,24 +1225,23 @@ app.post('/api/prayers', authMiddleware, async (req, res) => {
     await prisma.prayerLike.upsert({
       where: {
         userId_prayerId: {
-          userId: req.user.id,
+          userId,
           prayerId: created.id
         }
       },
       update: {},
       create: {
-        userId: req.user.id,
+        userId,
         prayerId: created.id
       }
     });
 
-    return res.status(201).json(await buildFullSnapshot(req.user.id));
+    return res.status(201).json(await buildFullSnapshot(userId));
   } catch (err) {
     console.error('Erro em POST /api/prayers:', err);
     return res.status(500).json({ error: 'Erro ao registrar pedido de oração.' });
   }
 });
-
 
 app.delete('/api/prayers/:id', async (req, res) => {
   try {
