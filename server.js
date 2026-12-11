@@ -1186,17 +1186,14 @@ app.post('/api/services/:id/toggle-attendance', authMiddleware, async (req, res)
 });
 
 
-
 app.delete('/api/prayers/:id', async (req, res) => {
   try {
     const rawId = decodeURIComponent(String(req.params?.id || '').trim());
-    if (!rawId) {
+    const prayerId = Number(rawId);
+
+    if (!Number.isInteger(prayerId) || prayerId <= 0) {
       return res.status(400).json({ error: 'ID de pedido de oração inválido.' });
     }
-
-    // Se Prayer.id no schema.prisma for Int, use: const prayerId = Number(rawId);
-    // Se Prayer.id no schema.prisma for String, use: const prayerId = rawId;
-    const prayerId = /^\d+$/.test(rawId) ? Number(rawId) : rawId;
 
     const prayer = await prisma.prayer.findUnique({ where: { id: prayerId } });
     if (!prayer) {
@@ -1215,9 +1212,11 @@ app.delete('/api/prayers/:id', async (req, res) => {
       });
     }
 
+    const numericPrayerId = Number(prayer.id);
+
     await prisma.$transaction([
-      prisma.prayerLike.deleteMany({ where: { prayerId: String(prayer.id) } }),
-      prisma.prayer.delete({ where: { id: prayer.id } })
+      prisma.prayerLike.deleteMany({ where: { prayerId: numericPrayerId } }),
+      prisma.prayer.delete({ where: { id: numericPrayerId } })
     ]);
 
     const snapshot = typeof buildFullSnapshot === 'function'
@@ -1226,7 +1225,7 @@ app.delete('/api/prayers/:id', async (req, res) => {
 
     return res.status(200).json({
       ok: true,
-      deletedId: prayer.id,
+      deletedId: numericPrayerId,
       ...(snapshot ? { data: snapshot } : {})
     });
   } catch (err) {
@@ -1237,6 +1236,9 @@ app.delete('/api/prayers/:id', async (req, res) => {
     });
   }
 });
+
+
+
 app.get('/api/black-card', authMiddleware, async (req, res) => {
   try {
     const card = await prisma.blackCard.findUnique({
