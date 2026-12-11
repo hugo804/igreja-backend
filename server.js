@@ -330,36 +330,7 @@ async function adminOnlyMiddleware(req, res, next) {
   }
 }
 
-app.delete('/api/admin/services/:id', adminOnlyMiddleware, async (req, res) => {
-  try {
-    const id = String(req.params?.id || '').trim();
-    if (!id) {
-      return res.status(400).json({ error: 'ID do culto é obrigatório.' });
-    }
 
-    const existing = await prisma.service.findUnique({ where: { id } });
-    if (!existing) {
-      return res.status(404).json({ error: 'Culto não encontrado.' });
-    }
-
-    // Remove presenças vinculadas antes de apagar o culto (evita erro de chave estrangeira)
-    if (prisma.serviceAttendance) {
-      await prisma.serviceAttendance.deleteMany({
-        where: { serviceId: id }
-      });
-    }
-
-    await prisma.service.delete({ where: { id } });
-
-    return res.json({
-      ok: true,
-      message: 'Culto excluído com sucesso.'
-    });
-  } catch (err) {
-    console.error('Erro em DELETE /api/admin/services/:id:', err);
-    return res.status(500).json({ error: 'Erro ao excluir culto.' });
-  }
-});
 
 app.delete('/api/admin/prayers/:id', authMiddleware, adminMiddleware, async (req, res) => {
   try {
@@ -1235,7 +1206,7 @@ app.post('/api/prayers', authMiddleware, async (req, res) => {
 
 
 
-app.delete('/api/prayers/:id', authMiddleware, async (req, res) => {
+app.delete('/api/prayers/:id', async (req, res) => {
   try {
     const prayerId = Number(req.params.id);
     if (!Number.isInteger(prayerId) || prayerId <= 0) {
