@@ -1569,7 +1569,7 @@ app.post('/api/admin/prayers/clear', async (req, res) => {
 // Certifique-se de que o CORS do Express permite PUT e Authorization:
 // app.use(cors({ origin: '*', methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'], allowedHeaders: ['Content-Type', 'Authorization'] }));
 
-app.put('/api/admin/services/:id', authMiddleware, adminMiddleware, async (req, res) => {
+app.put('/api/admin/services/:id', async (req, res) => {
   const serviceId = decodeURIComponent(String(req.params?.id || '').trim());
   console.log('[PUT /api/admin/services/:id] INICIO', {
     serviceId,
