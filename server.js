@@ -1208,11 +1208,9 @@ app.post('/api/prayers', authMiddleware, async (req, res) => {
       return res.status(400).json({ error: 'Escreva seu pedido de oração.' });
     }
 
-    const userId = Number(req.user.id);
-
     const created = await prisma.prayer.create({
       data: {
-        user: { connect: { id: userId } },
+        userId: req.user.id,
         author,
         category,
         purpose,
@@ -1225,23 +1223,24 @@ app.post('/api/prayers', authMiddleware, async (req, res) => {
     await prisma.prayerLike.upsert({
       where: {
         userId_prayerId: {
-          userId,
+          userId: req.user.id,
           prayerId: created.id
         }
       },
       update: {},
       create: {
-        userId,
+        userId: req.user.id,
         prayerId: created.id
       }
     });
 
-    return res.status(201).json(await buildFullSnapshot(userId));
+    return res.status(201).json(await buildFullSnapshot(req.user.id));
   } catch (err) {
     console.error('Erro em POST /api/prayers:', err);
     return res.status(500).json({ error: 'Erro ao registrar pedido de oração.' });
   }
 });
+
 
 app.delete('/api/prayers/:id', async (req, res) => {
   try {
@@ -1327,43 +1326,70 @@ app.get('/api/prayers', async (req, res) => {
     let likedSet = new Set();
     if (authUserId) {
       const userLikes = await prisma.prayerLike.findMany({ where: { userId: authUserId } });
-      likedSet = new Set(userLikes.map((l) => l.prayerId));
+      likedSet = new Set(userLikes.map(l => l.prayerId));
     }
 
-    const prayers = prayersRows.map((p) => {
-      const category = String(p.category || 'Propósito de Fé').trim() || 'Propósito de Fé';
-      const purpose = String(p.purpose || category || 'Propósito de Fé').trim() || 'Propósito de Fé';
-      const createdAt = String(p.createdAt || 'Agora mesmo').trim() || 'Agora mesmo';
+    const prayers = prayersRows.map(p => ({
+      id: p.id,
+      userId: p.userId,
+      author: p.author,
+      category: p.category,
+      message: p.message,
+      prayingCount: p.prayingCount,
+      userPrayed: likedSet.has(p.id),
+      createdAt: p.createdAt
+    }));
 
-      return {
-        ...p,
-        id: p.id,
-        userId: p.userId,
-        author: String(p.author || 'Membro da Fé').trim() || 'Membro da Fé',
-        category,
-        purpose,
-        message: String(p.message || '').trim(),
-        prayingCount: Number(p.prayingCount ?? 0),
-        userPrayed: likedSet.has(p.id),
-        createdAt,
-        timestamp: createdAt
-      };
-    });
-
-    return res.status(200).json({
-      ok: true,
-      prayers,
-      data: { prayers }
-    });
+    return res.json({ prayers });
   } catch (err) {
-    console.error('Erro em GET /api/prayers:', err);
-    return res.status(500).json({
-      ok: false,
-      error: 'Erro ao consultar pedidos de oração.'
-    });
+    return res.status(500).json({ error: 'Erro ao consultar pedidos de oracao.' });
   }
 });
 
+app.post('/api/prayers', authMiddleware, async (req, res) => {
+  try {
+    const author = String(req.body?.author || req.user.name || 'Membro da Fe').trim();
+    const category = String(req.body?.category || 'Proposito de Fe').trim();
+    const message = String(req.body?.message || '').trim();
+    if (!message) {
+      return res.status(400).json({ error: 'Escreva seu pedido de oracao.' });
+    }
+
+    const created = await prisma.prayer.create({
+      data: {
+        userId: req.user.id,
+        author,
+        category,
+        message,
+        prayingCount: 1,
+        createdAt: nowPtBr()
+      }
+    });
+
+    await prisma.prayerLike.upsert({
+      where: { userId_prayerId: { userId: req.user.id, prayerId: created.id } },
+      update: {},
+      create: { userId: req.user.id, prayerId: created.id }
+    });
+
+    const snapshot = await buildFullSnapshot(req.user.id);
+    return res.status(201).json({
+      prayer: {
+        id: created.id,
+        userId: created.userId,
+        author: created.author,
+        category: created.category,
+        message: created.message,
+        prayingCount: created.prayingCount,
+        userPrayed: true,
+        createdAt: created.createdAt
+      },
+      data: snapshot
+    });
+  } catch (err) {
+    return res.status(500).json({ error: 'Erro ao salvar pedido de oracao.' });
+  }
+});
 
 app.post('/api/prayers/:id/toggle-pray', authMiddleware, async (req, res) => {
   const prayerId = Number(req.params.id);
