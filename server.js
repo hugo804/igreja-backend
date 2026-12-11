@@ -642,107 +642,118 @@ app.get('/api/wallet/services', authMiddleware, async (req, res) => {
 // GET por culto: retorna quantas pessoas confirmaram presença em um culto específico
 // 1. Rota que o seu app já chama na tela de cultos: GET /api/services/attendance
 
-app.post('/api/admin/services/:id', authMiddleware, adminMiddleware, async (req, res) => {
-  const serviceId = String(req.params?.id || req.body?.id || '').trim();
-  console.log('[POST /api/admin/services/:id] INICIO', {
-    serviceId,
-    userId: req.user?.id,
-    body: req.body
-  });
 
+app.get('/api/services/attendance', async (req, res) => {
   try {
-    if (!serviceId) {
-      return res.status(400).json({ ok: false, error: 'ID do culto é obrigatório.' });
+    let currentUid = null;
+    const header = req.headers.authorization || '';
+    if (header.startsWith('Bearer ')) {
+      try {
+        const payload = jwt.verify(header.slice(7), JWT_SECRET);
+        currentUid = Number(payload.userId) || null;
+      } catch (_) {}
     }
 
-    const body = req.body || {};
-    const existing = await prisma.service.findUnique({ where: { id: serviceId } });
+    const services = await prisma.service.findMany({
+      where: { id: { not: '__portal_settings__' } }
+    });
 
-    const rawDay = body.dayLabel !== undefined ? body.dayLabel : body.day;
-    const rawTime = body.timeLabel !== undefined ? body.timeLabel : body.time;
-    const rawTitle = body.title;
-    const rawTheme = body.theme !== undefined ? body.theme : body.category;
-    const rawDescription = body.description;
-    const rawParticipants = body.participants;
+    const attendances = await prisma.serviceAttendance.findMany({
+      where: { confirmed: true }
+    });
 
-    const nextDayLabel =
-      rawDay !== undefined && String(rawDay).trim() !== ''
-        ? String(rawDay).trim()
-        : (existing?.dayLabel || 'Domingo');
+    const userIds = Array.from(
+      new Set(
+        attendances
+          .map((a) => Number(a.userId))
+          .filter((id) => Number.isInteger(id) && id > 0)
+      )
+    );
 
-    const nextTimeLabel =
-      rawTime !== undefined && String(rawTime).trim() !== ''
-        ? String(rawTime).trim()
-        : (existing?.timeLabel || '19h30');
-
-    const nextTitle =
-      rawTitle !== undefined && String(rawTitle).trim() !== ''
-        ? String(rawTitle).trim()
-        : (existing?.title || `Culto de ${nextDayLabel}`);
-
-    const nextTheme =
-      rawTheme !== undefined && String(rawTheme).trim() !== ''
-        ? String(rawTheme).trim()
-        : (existing?.theme || `Culto de ${nextDayLabel}`);
-
-    const nextDescription =
-      rawDescription !== undefined && String(rawDescription).trim() !== ''
-        ? String(rawDescription).trim()
-        : (existing?.description || `${nextTitle} — ${nextDayLabel} às ${nextTimeLabel}.`);
-
-    const parsedParticipants = Number(rawParticipants);
-    const nextParticipants =
-      rawParticipants !== undefined && Number.isFinite(parsedParticipants)
-        ? Math.max(0, Math.trunc(parsedParticipants))
-        : (existing?.participants ?? 0);
-
-    const record = existing
-      ? await prisma.service.update({
-          where: { id: serviceId },
-          data: {
-            dayLabel: nextDayLabel,
-            timeLabel: nextTimeLabel,
-            title: nextTitle,
-            theme: nextTheme,
-            description: nextDescription,
-            participants: nextParticipants
-          }
+    const users = userIds.length
+      ? await prisma.user.findMany({
+          where: { id: { in: userIds } }
         })
-      : await prisma.service.create({
-          data: {
-            id: serviceId,
-            dayLabel: nextDayLabel,
-            timeLabel: nextTimeLabel,
-            title: nextTitle,
-            theme: nextTheme,
-            description: nextDescription,
-            participants: nextParticipants
-          }
+      : [];
+
+    const userNameById = new Map();
+    for (const u of users) {
+      const displayName = String(u.name ?? u.fullName ?? u.userName ?? u.email ?? '').trim();
+      if (displayName) {
+        userNameById.set(Number(u.id), displayName);
+      }
+    }
+
+    const byService = new Map();
+    for (const att of attendances) {
+      const sid = String(att.serviceId ?? '');
+      if (!sid) continue;
+
+      if (!byService.has(sid)) {
+        byService.set(sid, {
+          userConfirmed: false,
+          membersMap: new Map()
         });
+      }
 
-    console.log('[POST /api/admin/services/:id] SAVED_OK', record);
+      const bucket = byService.get(sid);
+      const uid = Number(att.userId);
 
-    const snapshot = await buildFullSnapshot(req.user.id);
-    return res.status(existing ? 200 : 201).json({
+      if (currentUid && uid === currentUid) {
+        bucket.userConfirmed = true;
+      }
+
+      const memberName = userNameById.get(uid);
+      if (memberName && !bucket.membersMap.has(uid)) {
+        bucket.membersMap.set(uid, {
+          id: uid,
+          name: memberName
+        });
+      }
+    }
+
+    return res.status(200).json({
       ok: true,
-      message: existing ? 'Culto atualizado com sucesso.' : 'Culto criado com sucesso.',
-      service: record,
-      data: snapshot
+      services: services.map((srv) => {
+        const bucket = byService.get(srv.id);
+        const confirmedMembers = bucket ? Array.from(bucket.membersMap.values()) : [];
+        const dayVal = String(srv.dayLabel ?? srv.day ?? '').trim();
+        const timeVal = String(srv.timeLabel ?? srv.time ?? '').trim();
+        const themeVal = String(srv.theme ?? srv.category ?? '').trim();
+        const categoryVal = String(srv.category ?? srv.theme ?? '').trim();
+        const descriptionVal = String(srv.description ?? '').trim();
+        const participantsVal = Number.isFinite(Number(srv.participants))
+          ? Number(srv.participants)
+          : confirmedMembers.length;
+
+        return {
+          serviceId: srv.id,
+          id: srv.id,
+          title: String(srv.title ?? '').trim(),
+          day: dayVal,
+          dayLabel: dayVal,
+          time: timeVal,
+          timeLabel: timeVal,
+          category: categoryVal,
+          theme: themeVal,
+          description: descriptionVal,
+          participants: participantsVal,
+          confirmedCount: confirmedMembers.length,
+          userConfirmed: bucket ? bucket.userConfirmed : false,
+          confirmedMembers
+        };
+      })
     });
   } catch (err) {
-    console.error('[POST /api/admin/services/:id] ERRO DETALHADO:', {
-      message: err?.message,
-      code: err?.code,
-      meta: err?.meta,
-      stack: err?.stack
-    });
+    console.error('Erro em GET /api/services/attendance:', err);
     return res.status(500).json({
       ok: false,
-      error: 'Erro ao salvar dados do culto.',
-      detail: err?.message || 'Erro desconhecido'
+      message: 'Erro ao consultar presenças confirmadas.'
     });
   }
 });
+
+
 
 app.get('/api/admin/factory-reset', async (req, res) => {
   try {
