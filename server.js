@@ -1187,7 +1187,7 @@ app.post('/api/services/:id/toggle-attendance', authMiddleware, async (req, res)
 
 
 
-app.delete('/api/prayers/:id', authMiddleware, async (req, res) => {
+app.delete('/api/prayers/:id', async (req, res) => {
   try {
     const rawId = decodeURIComponent(String(req.params?.id || '').trim());
     if (!rawId) {
