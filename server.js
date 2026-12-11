@@ -1187,34 +1187,56 @@ app.post('/api/services/:id/toggle-attendance', authMiddleware, async (req, res)
 
 
 
-
-app.delete('/api/prayers/:id', async (req, res) => {
+app.delete('/api/prayers/:id', authMiddleware, async (req, res) => {
   try {
-    const prayerId = Number(req.params.id);
-    if (!Number.isInteger(prayerId) || prayerId <= 0) {
-      return res.status(400).json({ error: 'ID de pedido de oracao invalido.' });
+    const rawId = decodeURIComponent(String(req.params?.id || '').trim());
+    if (!rawId) {
+      return res.status(400).json({ error: 'ID de pedido de oração inválido.' });
     }
+
+    // Se Prayer.id no schema.prisma for Int, use: const prayerId = Number(rawId);
+    // Se Prayer.id no schema.prisma for String, use: const prayerId = rawId;
+    const prayerId = /^\d+$/.test(rawId) ? Number(rawId) : rawId;
 
     const prayer = await prisma.prayer.findUnique({ where: { id: prayerId } });
     if (!prayer) {
-      return res.status(404).json({ error: 'Pedido de oracao nao encontrado.' });
+      return res.status(404).json({ error: 'Pedido de oração não encontrado.' });
     }
 
-    const isOwner = prayer.userId !== null && Number(prayer.userId) === Number(req.user.id);
-    if (!isOwner && !isUserAdmin(req.user)) {
-      return res.status(403).json({ error: 'Voce so pode excluir oracoes que voce pediu.' });
+    const currentUserId = Number(req.user?.id);
+    const isOwner = prayer.userId !== null && Number(prayer.userId) === currentUserId;
+    const isAdmin = typeof isUserAdmin === 'function'
+      ? isUserAdmin(req.user)
+      : String(req.user?.role || '').toLowerCase() === 'admin';
+
+    if (!isOwner && !isAdmin) {
+      return res.status(403).json({
+        error: 'Você só pode excluir orações que você pediu.'
+      });
     }
 
     await prisma.$transaction([
-      prisma.prayerLike.deleteMany({ where: { prayerId } }),
-      prisma.prayer.delete({ where: { id: prayerId } })
+      prisma.prayerLike.deleteMany({ where: { prayerId: String(prayer.id) } }),
+      prisma.prayer.delete({ where: { id: prayer.id } })
     ]);
 
-    return res.json({ deletedId: prayerId, data: await buildFullSnapshot(req.user.id) });
+    const snapshot = typeof buildFullSnapshot === 'function'
+      ? await buildFullSnapshot(currentUserId)
+      : undefined;
+
+    return res.status(200).json({
+      ok: true,
+      deletedId: prayer.id,
+      ...(snapshot ? { data: snapshot } : {})
+    });
   } catch (err) {
-    return res.status(500).json({ error: 'Erro ao excluir pedido de oracao.' });
+    console.error('Erro em DELETE /api/prayers/:id:', err);
+    return res.status(500).json({
+      error: 'Erro ao excluir pedido de oração.',
+      detail: err?.message || 'Erro desconhecido'
+    });
   }
-}); 
+});
 app.get('/api/black-card', authMiddleware, async (req, res) => {
   try {
     const card = await prisma.blackCard.findUnique({
