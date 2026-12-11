@@ -94,7 +94,7 @@ model ServiceAttendance {
 }
 
 model Prayer {
-  id           String       @id @default(cuid())
+  id           String       @id
   userId       Int          @map("user_id")
   author       String
   category     String       @default("Propósito de Fé")
@@ -103,18 +103,19 @@ model Prayer {
   prayingCount Int          @default(1) @map("praying_count")
   createdAt    String       @map("created_at")
 
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   likes        PrayerLike[]
 
   @@map("prayers")
 }
 
 model PrayerLike {
-  id       Int @id @default(autoincrement())
-  userId   Int @map("user_id")
-  prayerId Int @map("prayer_id")
+  id       Int    @id @default(autoincrement())
+  userId   Int    @map("user_id")
+  prayerId String @map("prayer_id")
 
-  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
-  prayer Prayer @relation(fields: [prayerId], references: [id], onDelete: Cascade)
+  user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  prayer   Prayer @relation(fields: [prayerId], references: [id], onDelete: Cascade)
 
   @@unique([userId, prayerId])
   @@map("prayer_likes")
