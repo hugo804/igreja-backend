@@ -643,112 +643,116 @@ app.get('/api/wallet/services', authMiddleware, async (req, res) => {
 // 1. Rota que o seu app já chama na tela de cultos: GET /api/services/attendance
 
 
-app.get('/api/services/attendance', async (req, res) => {
+app.put('/api/admin/services/:id', authMiddleware, adminMiddleware, async (req, res) => {
+  const serviceId = String(req.params?.id || '').trim();
+  console.log('[PUT /api/admin/services/:id] INICIO', {
+    serviceId,
+    userId: req.user?.id,
+    body: req.body
+  });
+
   try {
-    let currentUid = null;
-    const header = req.headers.authorization || '';
-    if (header.startsWith('Bearer ')) {
-      try {
-        const payload = jwt.verify(header.slice(7), JWT_SECRET);
-        currentUid = Number(payload.userId) || null;
-      } catch (_) {}
+    if (!serviceId) {
+      console.warn('[PUT /api/admin/services/:id] 400 - ID vazio');
+      return res.status(400).json({ ok: false, error: 'ID do culto é obrigatório.' });
     }
 
-    const services = await prisma.service.findMany({
-      where: { id: { not: '__portal_settings__' } }
+    const existing = await prisma.service.findUnique({ where: { id: serviceId } });
+    console.log('[PUT /api/admin/services/:id] EXISTING', existing);
+
+    if (!existing) {
+      console.warn('[PUT /api/admin/services/:id] 404 - Culto nao encontrado', { serviceId });
+      return res.status(404).json({ ok: false, error: 'Culto não encontrado.' });
+    }
+
+    const body = req.body || {};
+    const rawDay = body.dayLabel !== undefined ? body.dayLabel : body.day;
+    const rawTime = body.timeLabel !== undefined ? body.timeLabel : body.time;
+    const rawTitle = body.title;
+    const rawCategory = body.category !== undefined ? body.category : body.theme;
+    const rawTheme = body.theme !== undefined ? body.theme : body.category;
+    const rawDescription = body.description;
+    const rawParticipants = body.participants;
+
+    const nextDayLabel =
+      rawDay !== undefined && String(rawDay).trim() !== ''
+        ? String(rawDay).trim()
+        : existing.dayLabel;
+
+    const nextTimeLabel =
+      rawTime !== undefined && String(rawTime).trim() !== ''
+        ? String(rawTime).trim()
+        : existing.timeLabel;
+
+    const nextTitle =
+      rawTitle !== undefined && String(rawTitle).trim() !== ''
+        ? String(rawTitle).trim()
+        : existing.title;
+
+    const nextTheme =
+      rawTheme !== undefined
+        ? String(rawTheme).trim()
+        : existing.theme;
+
+    const nextCategory =
+      rawCategory !== undefined
+        ? String(rawCategory).trim()
+        : (existing.category ?? existing.theme);
+
+    const nextDescription =
+      rawDescription !== undefined
+        ? String(rawDescription).trim()
+        : existing.description;
+
+    const parsedParticipants = Number(rawParticipants);
+    const nextParticipants =
+      rawParticipants !== undefined && Number.isFinite(parsedParticipants)
+        ? Math.max(0, Math.trunc(parsedParticipants))
+        : existing.participants;
+
+    const updateData = {
+      dayLabel: nextDayLabel,
+      timeLabel: nextTimeLabel,
+      title: nextTitle,
+      theme: nextTheme,
+      description: nextDescription,
+      participants: nextParticipants
+    };
+
+    // Se a coluna `category` existir no model Service do Prisma, descomente a linha abaixo:
+    // updateData.category = nextCategory;
+
+    console.log('[PUT /api/admin/services/:id] UPDATE_DATA', updateData);
+
+    const updated = await prisma.service.update({
+      where: { id: serviceId },
+      data: updateData
     });
 
-    const attendances = await prisma.serviceAttendance.findMany({
-      where: { confirmed: true }
+    console.log('[PUT /api/admin/services/:id] UPDATED_OK', updated);
+
+    const snapshot = await buildFullSnapshot(req.user.id);
+    console.log('[PUT /api/admin/services/:id] SNAPSHOT_SERVICES_COUNT', {
+      count: Array.isArray(snapshot?.services) ? snapshot.services.length : null
     });
 
-    const userIds = Array.from(
-      new Set(
-        attendances
-          .map((a) => Number(a.userId))
-          .filter((id) => Number.isInteger(id) && id > 0)
-      )
-    );
-
-    const users = userIds.length
-      ? await prisma.user.findMany({
-          where: { id: { in: userIds } }
-        })
-      : [];
-
-    const userNameById = new Map();
-    for (const u of users) {
-      const displayName = String(u.name ?? u.fullName ?? u.userName ?? u.email ?? '').trim();
-      if (displayName) {
-        userNameById.set(Number(u.id), displayName);
-      }
-    }
-
-    const byService = new Map();
-    for (const att of attendances) {
-      const sid = String(att.serviceId ?? '');
-      if (!sid) continue;
-
-      if (!byService.has(sid)) {
-        byService.set(sid, {
-          userConfirmed: false,
-          membersMap: new Map()
-        });
-      }
-
-      const bucket = byService.get(sid);
-      const uid = Number(att.userId);
-
-      if (currentUid && uid === currentUid) {
-        bucket.userConfirmed = true;
-      }
-
-      const memberName = userNameById.get(uid);
-      if (memberName && !bucket.membersMap.has(uid)) {
-        bucket.membersMap.set(uid, {
-          id: uid,
-          name: memberName
-        });
-      }
-    }
-
-    return res.status(200).json({
+    return res.json({
       ok: true,
-      services: services.map((srv) => {
-        const bucket = byService.get(srv.id);
-        const confirmedMembers = bucket ? Array.from(bucket.membersMap.values()) : [];
-        const dayVal = String(srv.dayLabel ?? srv.day ?? '').trim();
-        const timeVal = String(srv.timeLabel ?? srv.time ?? '').trim();
-        const themeVal = String(srv.theme ?? srv.category ?? '').trim();
-        const categoryVal = String(srv.category ?? srv.theme ?? '').trim();
-        const descriptionVal = String(srv.description ?? '').trim();
-        const participantsVal = Number.isFinite(Number(srv.participants))
-          ? Number(srv.participants)
-          : confirmedMembers.length;
-
-        return {
-          serviceId: srv.id,
-          id: srv.id,
-          title: String(srv.title ?? '').trim(),
-          day: dayVal,
-          dayLabel: dayVal,
-          time: timeVal,
-          timeLabel: timeVal,
-          category: categoryVal,
-          theme: themeVal,
-          description: descriptionVal,
-          participants: participantsVal,
-          confirmedCount: confirmedMembers.length,
-          userConfirmed: bucket ? bucket.userConfirmed : false,
-          confirmedMembers
-        };
-      })
+      message: 'Culto atualizado com sucesso.',
+      service: updated,
+      data: snapshot
     });
   } catch (err) {
-    console.error('Erro em GET /api/services/attendance:', err);
+    console.error('[PUT /api/admin/services/:id] ERRO DETALHADO:', {
+      message: err?.message,
+      code: err?.code,
+      meta: err?.meta,
+      stack: err?.stack
+    });
     return res.status(500).json({
       ok: false,
-      message: 'Erro ao consultar presenças confirmadas.'
+      error: 'Erro ao atualizar dados do culto.',
+      detail: err?.message || 'Erro desconhecido'
     });
   }
 });
