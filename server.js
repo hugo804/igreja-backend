@@ -1185,61 +1185,7 @@ app.post('/api/services/:id/toggle-attendance', authMiddleware, async (req, res)
   return res.json(await buildFullSnapshot(req.user.id));
 });
 
-const PRAYER_PURPOSES = [
-  'Família e Casamento',
-  'Vida Financeira e Portas Abertas',
-  'Saúde e Cura',
-  'Libertação Espiritual',
-  'Busca do Espírito Santo',
-  'Causa na Justiça',
-  'Propósito de Fé'
-];
 
-app.post('/api/prayers', authMiddleware, async (req, res) => {
-  try {
-    const author = String(req.body?.author || req.user.name || 'Membro da Fé').trim();
-    const category = String(req.body?.category || 'Propósito de Fé').trim();
-    const rawPurpose =
-      req.body?.purpose ?? req.body?.proposito ?? req.body?.motivo ?? category;
-    const purpose = String(rawPurpose || 'Propósito de Fé').trim() || 'Propósito de Fé';
-    const message = String(req.body?.message || '').trim();
-
-    if (!message) {
-      return res.status(400).json({ error: 'Escreva seu pedido de oração.' });
-    }
-
-    const created = await prisma.prayer.create({
-      data: {
-        userId: req.user.id,
-        author,
-        category,
-        purpose,
-        message,
-        prayingCount: 1,
-        createdAt: nowPtBr()
-      }
-    });
-
-    await prisma.prayerLike.upsert({
-      where: {
-        userId_prayerId: {
-          userId: req.user.id,
-          prayerId: created.id
-        }
-      },
-      update: {},
-      create: {
-        userId: req.user.id,
-        prayerId: created.id
-      }
-    });
-
-    return res.status(201).json(await buildFullSnapshot(req.user.id));
-  } catch (err) {
-    console.error('Erro em POST /api/prayers:', err);
-    return res.status(500).json({ error: 'Erro ao registrar pedido de oração.' });
-  }
-});
 
 
 app.delete('/api/prayers/:id', async (req, res) => {
